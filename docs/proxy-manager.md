@@ -1,6 +1,6 @@
 # Install Proxy Manager
 
-Use a fresh lab VM with the prerequisites in [installation](installation.md). These steps describe manual deployment, not a verified unattended installer. Run from the root of the reviewed generic repository. Do not deploy over a running installation. Keep the web account unprivileged and the installed code root-owned.
+Use VM with the prerequisites in [installation](installation.md). These steps describe manual deployment, not a verified unattended installer. Run from the root of the reviewed generic repository. Do not deploy over a running installation. Keep the web account unprivileged and the installed code root-owned.
 
 ## 1. Account and files
 
