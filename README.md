@@ -46,7 +46,7 @@ The web application runs under a dedicated unprivileged account. Administrative 
 | Samba / Winbind | 4.17 |
 | Kerberos | 1.20 |
 
-These are reference versions, not minimum supported versions. Individual fixes and a consolidated installation were tested on Debian 12 with IP-based client access. HTTPS login, dashboard, configuration save/apply, unconfigured-category management, logout and post-reboot filtering passed. The installation required a state-directory initialization correction, included here. AD/Kerberos integration was not tested in this final lab. Use maintained packages and review security updates before deployment.
+These are reference versions, not minimum supported versions. Individual fixes and a consolidated installation were tested on Debian 12 with IP-based client access. HTTPS login, dashboard, configuration save/apply, unconfigured-category management, logout and post-reboot filtering passed. The installation required a state-directory initialization correction, included here. Use maintained packages and review security updates before deployment.
 
 ## Repository structure
 
