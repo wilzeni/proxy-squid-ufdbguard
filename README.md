@@ -1,72 +1,103 @@
-﻿# Debian Squid Proxy with ufdbGuard
+# Debian Squid Proxy with ufdbGuard
 
-A Linux-based web proxy solution built with Debian 12, Squid, and ufdbGuard, providing centralized web access control, URL filtering, and Active Directory integration.
+A self-hosted web proxy and domain filtering solution for Debian, with an integrated web administration panel called Proxy Manager.
 
----
+## Features
 
-## Key Features
-
-- **Squid Proxy:** Centralized HTTP and HTTPS proxy service.
-- **UFDBGuard:** URL filtering and access policy enforcement.
-- **Active Directory:** User and group-based access policies.
-- **Kerberos:** Authentication for domain-related services.
-- **Access Control:** Filtering based on configured categories and rules.
-- **Service Management:** Configuration and maintenance of proxy components.
-
----
+- Explicit HTTP and HTTPS forward proxy with Squid.
+- Kerberos Negotiate authentication with Active Directory.
+- Domain-based filtering with ufdbGuard.
+- Web-based service monitoring and configuration management.
+- Blacklist creation, editing and deletion of unconfigured categories.
+- Source/compiled-table consistency checks and startup reload evidence.
+- Fail-closed filtering defaults with a documented recovery procedure.
+- Configuration validation and separate save/apply operations for service configuration.
+- Local administrator authentication using Argon2id and signed sessions.
+- Privilege-separated administrative helpers communicating through Unix sockets.
+- HTTPS management interface behind Nginx.
 
 ## Architecture
 
-- **Debian 12:** Proxy server operating system.
-- **Squid:** Handles proxy requests from clients.
-- **UFDBGuard:** Evaluates URL filtering rules and policies.
-- **Active Directory and Winbind:** Domain integration and user/group information.
-- **Kerberos:** Authentication for domain-related services.
-
----
-
-## Project Structure
-
-```text
-debian-squid-ufdbguard/
-├── configs/
-│   ├── README.md
-│   ├── squid.conf
-│   ├── ufdbGuard.conf
-│   ├── smb.conf
-│   └── krb5.conf
-├── docs/
-│   ├── authentication.md
-│   └── installation.md
-├── .gitignore
-└── README.md
+```mermaid
+flowchart TD
+    Clients --> Squid
+    Squid --> Internet
+    Squid --> ufdbGuard
+    Squid --> AD[Active Directory / Kerberos]
+    Administrator --> Nginx
+    Nginx --> FastAPI
+    FastAPI --> SA[Squid Admin Helper]
+    FastAPI --> UA[ufdbGuard Admin Helper]
+    SA --> Squid
+    UA --> ufdbGuard
 ```
 
----
+The web application runs under a dedicated unprivileged account. Administrative operations are delegated to restricted helpers. HTTPS forwarding through CONNECT does not imply TLS interception or inspection of encrypted URL paths.
 
-## Getting Started
+## Reference environment
 
-### Documentation
+| Component | Reference version |
+|---|---|
+| Debian | 12 Bookworm |
+| Squid | 5.7 |
+| ufdbGuard | 1.35.8 |
+| Python | 3.11 |
+| Nginx | 1.22 |
+| Samba / Winbind | 4.17 |
+| Kerberos | 1.20 |
 
-The documentation in the `docs/` directory:
+These are reference versions, not minimum supported versions. Individual fixes and a consolidated installation were tested on Debian 12 with IP-based client access. HTTPS login, dashboard, configuration save/apply, unconfigured-category management, logout and post-reboot filtering passed. The installation required a state-directory initialization correction, included here. AD/Kerberos integration was not tested in this final lab. Use maintained packages and review security updates before deployment.
 
-- `installation.md` — installation and configuration guidance.
-- `authentication.md` — AD authentication and domain integration.
+## Repository structure
 
-### Configuration
+```text
+configs/                       Generic configuration examples
+docs/                          Installation and architecture notes
+examples/blacklists/            Single fictional category
+proxy-manager/
+  admin/                       Privileged administrative helpers
+  backend/                     FastAPI application
+  frontend/                    HTML, CSS and JavaScript
+  nginx/                       Nginx template
+  scripts/                     Deployment and credential generators
+  systemd/                     Units, sockets and drop-in templates
+  tmpfiles.d/                  Runtime and persistent state directories
+  .env.example                 Example hostname setting
+  requirements.txt             Python dependencies
+CHANGELOG.md
+LICENSE
+README.md
+```
 
-The `configs/` directory contains configuration examples:
+## Documentation
 
-| File | Description
-|------|---
-| `squid.conf`      | Squid proxy configuration
-| `ufdbGuard.conf`  | UFDBGuard filtering policies
-| `smb.conf`        | Samba and Active Directory integration
-| `krb5.conf`       | Kerberos configuration
+- [Installation](docs/installation.md)
+- [Proxy Manager installation](docs/proxy-manager.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Active Directory authentication](docs/authentication.md)
+- [Architecture](docs/architecture.md)
+- [Security](docs/security.md)
+- [Configuration examples](configs/README.md)
+- [Changelog](CHANGELOG.md)
 
-See [`configs/README.md`](configs/README.md) for information about LDAP integration and UFDBGuard domain lists.
+## Customization
 
----
+Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials, session signing key and filtering policies.
+
+The repository includes one fictional category, `Example_Blocklist`, with `example.com` as its only entry. Compiled tables must be generated locally. Production credentials, filtering data, logs and backups are not distribution artifacts.
+
+## Deployment status and roadmap
+
+Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use.
+
+Configured categories, including `Example_Blocklist`, cannot be deleted through the panel. Removing an ACL selector alone does not remove the category declaration. Category declaration changes require an administrator-managed configuration change outside the panel; at least one category must remain for the current administrative validator. Do not delete configured files directly.
+
+- Complete category lifecycle management in the panel.
+- Single-level configuration rollback.
+- Automated deployment with Ansible.
+
+Ansible deployment is not yet implemented.
+
 ## License
 
-Licensed under the MIT License.
+See the repository LICENSE file. Third-party software and fonts remain subject to their respective licenses and distribution terms.

@@ -1,0 +1,79 @@
+# proxy manager
+# HTTPS with a certificate issued by a trusted CA
+
+server {
+    listen 80;
+    server_name @PROXY_HOSTNAME@;
+
+    return 301 https://@PROXY_HOSTNAME@$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name @PROXY_HOSTNAME@;
+
+    # Certificado HTTPS e chave privada
+    ssl_certificate /etc/nginx/ssl/proxy/proxy.crt;
+    ssl_certificate_key /etc/nginx/ssl/proxy/proxy.key;
+
+    # Protocolos modernos
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    ssl_session_cache shared:PROXY_SSL:10m;
+    ssl_session_timeout 10m;
+    ssl_session_tickets off;
+
+    # Logs exclusivos do painel
+    access_log /var/log/nginx/proxy-manager-access.log;
+    error_log /var/log/nginx/proxy-manager-error.log warn;
+
+    # Limite das requisicoes
+    client_max_body_size 512k;
+
+
+    # Atualizacao administrativa das Blacklists
+    location ~ ^/api/ufdbguard/blacklists/(create|[A-Za-z0-9_-]+/(update|delete))$ {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 135s;
+        proxy_next_upstream off;
+    }
+
+    # Configuration save/apply: allow the administrative response to complete.
+    location ~ ^/api/ufdbguard/config/(save|apply)$ {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 85s;
+        proxy_next_upstream off;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 30s;
+    }
+}

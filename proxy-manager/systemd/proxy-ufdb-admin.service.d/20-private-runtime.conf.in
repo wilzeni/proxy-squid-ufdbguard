@@ -1,0 +1,2 @@
+[Service]
+TemporaryFileSystem=/run/ufdbguard:rw,nosuid,nodev,noexec,mode=0750,uid=@UFDB_UID@,gid=@UFDB_GID@

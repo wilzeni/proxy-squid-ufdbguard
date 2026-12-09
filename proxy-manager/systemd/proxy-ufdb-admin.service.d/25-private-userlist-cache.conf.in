@@ -1,0 +1,2 @@
+[Service]
+TemporaryFileSystem=/var/ufdbguard/blacklists/cache.execlists:rw,nosuid,nodev,noexec,mode=0700,uid=@UFDB_UID@,gid=@UFDB_GID@

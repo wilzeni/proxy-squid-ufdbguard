@@ -1,0 +1,19 @@
+# Reference unit for ufdbGuard 1.35.8. Validate before deployment.
+# No directory authentication cache is required by the example category.
+[Unit]
+Description=ufdbGuard for Squid
+Wants=network-online.target
+After=network-online.target systemd-tmpfiles-setup.service
+
+[Service]
+Type=forking
+PIDFile=/run/ufdbguard/ufdbguardd.pid
+ExecStartPre=/usr/bin/install -d -o ufdb -g ufdb -m 0775 /run/ufdbguard
+ExecStart=/usr/local/ufdbguard/bin/ufdbguardd -U ufdb -c /usr/local/ufdbguard/etc/ufdbGuard.conf
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStop=/bin/kill -TERM $MAINPID
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

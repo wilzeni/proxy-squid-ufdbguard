@@ -37,3 +37,28 @@ Desktop.ini
 *.temp
 *.swp
 *.swo
+
+# Python and application state
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+*.ufdb
+*.rcache2
+sessions/
+backups/
+secrets/
+vault-password*
+
+# Local deployment configuration
+*.env
+credentials.json
+session.key
+rendered/
+
+# Generated authentication material
+admin.json
+auth-bundle/

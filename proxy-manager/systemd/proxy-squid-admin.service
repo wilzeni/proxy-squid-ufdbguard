@@ -1,0 +1,31 @@
+[Unit]
+Description=PROXY Squid Administrative Helper
+Requires=proxy-squid-admin.socket
+After=proxy-squid-admin.socket
+
+[Service]
+Type=simple
+
+User=root
+Group=web-admin
+
+ExecStart=/usr/bin/python3 /usr/local/sbin/proxy-squid-admin.py
+
+Restart=on-failure
+RestartSec=3
+
+# Diretório exclusivo para arquivos temporários
+RuntimeDirectory=proxy-squid-admin
+RuntimeDirectoryMode=0710
+
+# Restrições de segurança
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+RestrictAddressFamilies=AF_UNIX
+
+# Somente as capacidades necessárias
+CapabilityBoundingSet=CAP_CHOWN CAP_SETUID CAP_SETGID
+AmbientCapabilities=

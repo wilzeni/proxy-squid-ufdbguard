@@ -1,0 +1,28 @@
+[Unit]
+Description=PROXY ufdbGuard Administrative Helper
+Requires=proxy-ufdb-admin.socket
+After=proxy-ufdb-admin.socket
+
+[Service]
+Type=simple
+
+User=root
+Group=web-admin
+
+ExecStart=/usr/bin/python3 /usr/local/sbin/proxy-ufdb-admin.py
+
+Restart=on-failure
+RestartSec=3
+
+RuntimeDirectory=proxy-ufdb-admin
+RuntimeDirectoryMode=0710
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+RestrictAddressFamilies=AF_UNIX
+
+CapabilityBoundingSet=CAP_CHOWN CAP_SETUID CAP_SETGID
+AmbientCapabilities=

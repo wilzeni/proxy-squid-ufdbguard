@@ -1,0 +1,13 @@
+[Unit]
+Description=PROXY ufdbGuard Administrative Socket
+
+[Socket]
+ListenStream=/run/proxy-manager/ufdb-admin.sock
+SocketUser=root
+SocketGroup=web-admin
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Proxy Manager</title>
+
+    <link rel="stylesheet" href="/static/css/style.css?v=89">
+</head>
+
+<body>
+    <div class="layout">
+
+        <aside class="sidebar">
+
+            <div class="brand">
+                <h1>PROXY</h1>
+                <p>Proxy Manager</p>
+            </div>
+
+            <nav class="menu" aria-label="Menu principal">
+
+                <a href="/#dashboard" class="menu-item active"
+                   data-page="dashboard" aria-current="page">
+                    Dashboard
+                </a>
+
+                <a href="/#squid" class="menu-item"
+                   data-page="squid">
+                    Squid
+                </a>
+
+                <a href="/#ufdbguard" class="menu-item"
+                   data-page="ufdbguard">
+                    ufdbGuard
+                </a>
+
+                <a class="menu-item menu-disabled"
+                   aria-disabled="true">
+                    Logs
+                </a>
+
+                <a class="menu-item menu-disabled"
+                   aria-disabled="true">
+                    Configurações
+                </a>
+
+            </nav>
+
+            <!-- Encerramento da sessão -->
+            <form action="/logout"
+                  method="post"
+                  class="logout-form">
+
+                <button type="submit"
+                        class="logout-button">
+                    <span class="logout-icon"
+                          aria-hidden="true">↪</span>
+                    Sair
+                </button>
+
+            </form>
+
+        </aside>
+
+        <main class="content">
+
+            <div id="page-dashboard" class="page-view">
+
+            <header class="page-header">
+                <div>
+                    <h2>Dashboard</h2>
+                    <p>Visão geral do proxy e da VM</p>
+                </div>
+
+                <div class="last-update"
+                     id="last-update">
+                    Atualizando...
+                </div>
+            </header>
+
+            <section class="metrics-section">
+                <h3>Métricas da VM</h3>
+
+                <div class="gauges-grid">
+
+                    <div class="gauge-card">
+                        <h4>CPU</h4>
+
+                        <div class="gauge" id="gauge-cpu">
+                            <div class="gauge-value"
+                                 id="metric-cpu">
+                                0%
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="gauge-card">
+                        <h4>Memória</h4>
+
+                        <div class="gauge" id="gauge-memory">
+                            <div class="gauge-value"
+                                 id="metric-memory">
+                                0%
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="gauge-card">
+                        <h4>Disco /</h4>
+
+                        <div class="gauge" id="gauge-root">
+                            <div class="gauge-value"
+                                 id="metric-root">
+                                0%
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="gauge-card">
+                        <h4>Disco /var</h4>
+
+                        <div class="gauge" id="gauge-var">
+                            <div class="gauge-value"
+                                 id="metric-var">
+                                0%
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="summary-grid">
+
+                    <div class="summary-card">
+                        <span class="summary-label">
+                            RAM usada
+                        </span>
+
+                        <strong id="memory-used">
+                            Aguardando
+                        </strong>
+                    </div>
+
+                    <div class="summary-card">
+                        <span class="summary-label">
+                            RAM disponível
+                        </span>
+
+                        <strong id="memory-available">
+                            Aguardando
+                        </strong>
+                    </div>
+
+                    <div class="summary-card">
+                        <span class="summary-label">
+                            Swap
+                        </span>
+
+                        <strong id="swap-usage">
+                            Aguardando
+                        </strong>
+                    </div>
+
+                    <div class="summary-card">
+                        <span class="summary-label">
+                            Uptime
+                        </span>
+
+                        <strong id="uptime">
+                            Aguardando
+                        </strong>
+                    </div>
+
+                </div>
+            </section>
+
+            <section class="services-section">
+                <h3>Estado dos serviços</h3>
+
+                <div class="services-grid">
+
+                    <div class="service-card">
+                        <h4>Squid</h4>
+                        <span id="status-squid">
+                            Aguardando
+                        </span>
+                    </div>
+
+                    <div class="service-card">
+                        <h4>ufdbGuard</h4>
+                        <span id="status-ufdbguard">
+                            Aguardando
+                        </span>
+                    </div>
+
+                    <div class="service-card">
+                        <h4>Winbind</h4>
+                        <span id="status-winbind">
+                            Aguardando
+                        </span>
+                    </div>
+
+                    <div class="service-card">
+                        <h4>Samba</h4>
+                        <span id="status-samba">
+                            Aguardando
+                        </span>
+                    </div>
+
+                </div>
+            </section>
+
+
+            </div><!-- /page-dashboard -->
+
+            <div id="page-squid" class="page-view" hidden>
+                <header class="page-header">
+                    <div>
+                        <h2>Squid</h2>
+                        <p>Monitoramento dos processos auxiliares e clientes recentes</p>
+                    </div>
+                    <div class="last-update" id="squid-last-update" role="status">
+                        Aguardando dados...
+                    </div>
+                </header>
+
+                <section class="metrics-section" aria-labelledby="squid-section-title">
+                    <h3 id="squid-section-title">Indicadores do proxy</h3>
+                    <div class="squid-grid">
+                        <article class="squid-card">
+                            <h4>IPs ativos nos últimos 5 minutos</h4>
+                            <p class="squid-value" id="squid-clients-value">--</p>
+                            <p class="squid-detail" id="squid-clients-detail">Aguardando dados...</p>
+                        </article>
+                        <article class="squid-card">
+                            <h4>Descritores de arquivos</h4>
+                            <p class="squid-value" id="squid-fds-value">--</p>
+                            <div class="squid-progress" role="progressbar" aria-label="Descritores utilizados" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="squid-fds-progress">
+                                <div class="squid-progress-fill" id="squid-fds-fill"></div>
+                            </div>
+                            <p class="squid-detail" id="squid-fds-detail">Aguardando dados...</p>
+                        </article>
+                        <article class="squid-card">
+                            <h4>Autenticadores Kerberos</h4>
+                            <p class="squid-value" id="squid-kerberos-value">--</p>
+                            <div class="squid-progress" role="progressbar" aria-label="Processos Kerberos ativos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="squid-kerberos-progress">
+                                <div class="squid-progress-fill" id="squid-kerberos-fill"></div>
+                            </div>
+                            <p class="squid-detail" id="squid-kerberos-detail">Aguardando dados...</p>
+                        </article>
+                        <article class="squid-card">
+                            <h4>Redirecionadores ufdbGuard</h4>
+                            <p class="squid-value" id="squid-redirectors-value">--</p>
+                            <div class="squid-progress" role="progressbar" aria-label="Redirecionadores ativos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="squid-redirectors-progress">
+                                <div class="squid-progress-fill" id="squid-redirectors-fill"></div>
+                            </div>
+                            <p class="squid-detail" id="squid-redirectors-detail">Aguardando dados...</p>
+                        </article>
+                    </div>
+                </section>
+
+                <section class="squid-config-section" aria-labelledby="squid-config-title">
+                    <div class="squid-config-toolbar">
+                        <div>
+                            <h3 id="squid-config-title">Arquivo de configuração</h3>
+                            <p>Consulte o squid.conf</p>
+                        </div>
+                        <button id="squid-config-toggle" class="config-button"
+                                type="button" aria-expanded="false"
+                                aria-controls="squid-config-panel">
+                            Visualizar configuração
+                        </button>
+                    </div>
+
+                    <div id="squid-config-panel" class="squid-config-panel" hidden>
+                        <div class="config-panel-header">
+                            <div>
+                                <strong id="squid-config-path">/etc/squid/squid.conf</strong>
+                                <span id="squid-config-meta">Somente leitura</span>
+                            </div>
+                            <div class="config-actions">
+                                <button id="squid-config-edit" class="config-button" type="button" disabled>Editar configuração</button>
+                                <button id="squid-config-reload" style="display:none" class="config-button config-button-secondary"
+                                        type="button">Recarregar arquivo</button>
+                                <button id="squid-config-apply" style="display:none" class="config-button"
+                                        type="button" disabled
+                                        title="Gravar squid.conf e solicitar reload">Gravar e recarregar Squid</button>
+                            </div>
+                        </div>
+                        <p id="squid-config-status" class="config-status" role="status">Aguardando leitura...</p>
+                        <div id="squid-config-readonly" class="config-code-wrap" aria-label="Conteúdo do squid.conf, somente leitura">
+                            <div id="squid-config-code" class="config-code"></div>
+                        </div>
+                        <div id="squid-config-edit-panel" class="config-edit-panel" hidden>
+                            <label class="config-edit-label" for="squid-config-textarea">Rascunho local do squid.conf</label>
+                            <textarea id="squid-config-textarea" class="config-textarea" spellcheck="false"
+                                      autocomplete="off" autocapitalize="off" wrap="off"
+                                      aria-describedby="squid-config-draft-info"></textarea>
+                            <div class="config-edit-footer">
+                                <span id="squid-config-draft-info">Nenhuma alteração salva no servidor.</span>
+                                <div class="config-edit-actions">
+                                    <button id="squid-config-cancel" class="config-button config-button-secondary" type="button">Cancelar edição</button>
+                                    <button id="squid-config-save" class="config-button" type="button" disabled title="Atualizar apenas a prévia do rascunho">Atualizar rascunho</button>
+                                </div>
+                            </div>
+                            <p class="config-edit-warning">Atualizar rascunho altera apenas a prévia. Gravar e recarregar Squid salva o arquivo e solicita o reload.</p>
+                        </div>
+                    </div>
+                </section>
+            </div><!-- /page-squid -->
+
+            <div id="page-ufdbguard" class="page-view" hidden>
+
+                <header class="page-header">
+                    <div>
+                        <h2>ufdbGuard</h2>
+                        <p>Filtragem de conteúdo e controle de acesso</p>
+                    </div>
+
+                    <div class="last-update" id="ufdb-last-update">
+                        Aguardando dados...
+                    </div>
+                </header>
+
+                <div class="ufdb-sections">
+
+                    <section class="squid-config-section"
+                             aria-labelledby="ufdb-monitor-title">
+
+                        <div class="squid-config-toolbar">
+                            <div>
+                                <h3 id="ufdb-monitor-title">Monitoramento</h3>
+                                <p>Acompanhe a integridade do serviço ufdbGuard.</p>
+                            </div>
+                        </div>
+
+                        <div class="ufdb-info-grid">
+
+                            <article class="ufdb-info-card">
+                                <span>Estado do serviço</span>
+                                <strong id="ufdb-service-state"
+                                        class="ufdb-state status-unknown">
+                                    Aguardando...
+                                </strong>
+                                <small>ufdbguard.service</small>
+                            </article>
+
+                            <article class="ufdb-info-card">
+                                <span>Configuração principal</span>
+                                <strong>ufdbGuard.conf</strong>
+                                <small>/usr/local/ufdbguard/etc/</small>
+                            </article>
+
+                            <article class="ufdb-info-card">
+                                <span>Diretório de blacklists</span>
+                                <strong>blacklists</strong>
+                                <small>/var/ufdbguard/blacklists/</small>
+                            </article>
+
+                        </div>
+                    </section>
+
+                    <section class="squid-config-section"
+                             aria-labelledby="ufdb-config-title">
+
+                        <div class="squid-config-toolbar">
+                            <div>
+                                <h3 id="ufdb-config-title">Configuração</h3>
+                                <p>Consulte o ufdbGuard.conf sem sair do monitoramento.</p>
+                            </div>
+
+                            <button id="ufdb-config-toggle"
+                                    class="config-button"
+                                    type="button"
+                                    aria-expanded="false"
+                                    aria-controls="ufdb-config-panel">
+                                Visualizar configuração
+                            </button>
+                        </div>
+
+                        <div id="ufdb-config-panel"
+                             class="squid-config-panel"
+                             hidden>
+
+                            <div class="config-panel-header">
+                                <div>
+                                    <strong id="ufdb-config-path">
+                                        /usr/local/ufdbguard/etc/ufdbGuard.conf
+                                    </strong>
+                                    <span id="ufdb-config-meta">
+                                        Somente leitura
+                                    </span>
+                                </div>
+                                <div class="config-actions">
+                                    <button id="ufdb-config-edit"
+                                            class="config-button"
+                                            type="button"
+                                            disabled>
+                                        Editar configuração
+                                    </button>
+
+                                    <button id="ufdb-config-apply"
+                                            class="config-button"
+                                            type="button"
+                                            style="display: none"
+                                            disabled>
+                                        Gravar e recarregar ufdbGuard
+                                    </button>
+                                </div>
+                            </div>
+
+                            <p id="ufdb-config-status"
+                               class="config-status"
+                               role="status">
+                                Aguardando leitura...
+                            </p>
+
+                            <div id="ufdb-config-readonly"
+                                 class="config-code-wrap"
+                                 aria-label="Conteúdo do ufdbGuard.conf, somente leitura">
+                                <div id="ufdb-config-code"
+                                     class="config-code"></div>
+                            </div>
+
+                            <div id="ufdb-config-edit-panel"
+                                 class="config-edit-panel"
+                                 hidden>
+
+                                <label class="config-edit-label"
+                                       for="ufdb-config-textarea">
+                                    Rascunho local do ufdbGuard.conf
+                                </label>
+
+                                <textarea id="ufdb-config-textarea"
+                                          class="config-textarea"
+                                          spellcheck="false"
+                                          autocomplete="off"
+                                          autocapitalize="off"
+                                          wrap="off"></textarea>
+
+                                <div class="config-edit-footer">
+                                    <span id="ufdb-config-draft-info">
+                                        Nenhuma alteração.
+                                    </span>
+
+                                    <div class="config-edit-actions">
+                                        <button id="ufdb-config-cancel"
+                                                class="config-button config-button-secondary"
+                                                type="button">
+                                            Cancelar edição
+                                        </button>
+
+                                        <button id="ufdb-config-draft-save"
+                                                class="config-button"
+                                                type="button"
+                                                disabled>
+                                            Atualizar rascunho
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <p class="config-edit-warning">
+                                    O rascunho é local e não altera
+                                    o ufdbGuard.conf de produção.
+                                </p>
+                            </div>
+
+                        </div>
+                    </section>
+
+                    <section class="squid-config-section"
+                             aria-labelledby="ufdb-blacklists-title">
+
+                        <div class="squid-config-toolbar">
+                            <div>
+                                <h3 id="ufdb-blacklists-title">Blacklists</h3>
+                                <p>Gerencie categorias e listas de domínios.</p>
+                            </div>
+
+                            <div class="config-actions">
+
+                                <button class="config-button"
+                                        type="button"
+                                        disabled
+                                        title="Criação disponível em uma próxima etapa" data-ufdb-blacklist-create="true">
+                                    + Nova blacklist
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="ufdb-section-body">
+
+                            <p class="ufdb-muted">
+                                Diretório:
+                                <code>/var/ufdbguard/blacklists/</code>
+                            </p>
+
+                            <p id="ufdb-blacklists-status"
+                               class="config-status"
+                               role="status">
+                                Aguardando carregamento...
+                            </p>
+
+                            <label for="ufdb-blacklists-search"
+                                   class="config-edit-label">
+                                Pesquisar blacklist
+                            </label>
+
+                            <input id="ufdb-blacklists-search"
+                                   class="ufdb-blacklist-search"
+                                   type="search"
+                                   placeholder="Pesquisar categoria..."
+                                   autocomplete="off">
+
+                            <div id="ufdb-blacklists-items"
+                                 class="ufdb-blacklists-items">
+                            </div>
+
+                            <div id="ufdb-blacklist-detail"
+                                 class="ufdb-blacklist-detail"
+                                 hidden>
+
+                                <div class="config-panel-header">
+                                    <div>
+                                        <strong id="ufdb-blacklist-detail-title">
+                                        </strong>
+
+                                        <span id="ufdb-blacklist-detail-meta">
+                                        </span>
+                                    </div>
+
+                                    <div class="config-actions">
+                                        <button id="ufdb-blacklist-edit"
+                                                class="config-button"
+                                                type="button"
+                                                disabled>
+                                            Editar domínios
+                                        </button>
+
+                                        <button id="ufdb-blacklist-close"
+                                                class="config-button config-button-secondary"
+                                                type="button">
+                                            Fechar
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div id="ufdb-blacklist-readonly"
+                                     class="config-code-wrap"
+                                     aria-label="Domínios da blacklist, somente leitura">
+
+                                    <div id="ufdb-blacklist-detail-code"
+                                         class="config-code">
+                                    </div>
+                                </div>
+
+                                <div id="ufdb-blacklist-edit-panel"
+                                     class="config-edit-panel"
+                                     hidden>
+
+                                    <label for="ufdb-blacklist-textarea"
+                                           class="config-edit-label">
+                                        Rascunho local do arquivo domains
+                                    </label>
+
+                                    <textarea id="ufdb-blacklist-textarea"
+                                              class="config-textarea"
+                                              spellcheck="false"
+                                              autocomplete="off"
+                                              autocapitalize="off"
+                                              wrap="off"></textarea>
+
+                                    <div class="config-edit-footer">
+                                        <span id="ufdb-blacklist-draft-info">
+                                            Nenhuma alteração.
+                                        </span>
+
+                                        <div class="config-edit-actions">
+                                            <button id="ufdb-blacklist-cancel"
+                                                    class="config-button config-button-secondary"
+                                                    type="button">
+                                                Cancelar edição
+                                            </button>
+
+                                            <button id="ufdb-blacklist-draft-save"
+                                                    class="config-button"
+                                                    type="button"
+                                                    disabled>
+                                                Atualizar rascunho
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <p class="config-edit-warning">
+                                        O rascunho fica somente no navegador.
+                                        Nenhum arquivo domains ou domains.ufdb
+                                        será modificado nesta etapa.
+                                    </p>
+                                </div>
+                            </div>
+
+                        </div>
+                    </section>
+
+                </div>
+            </div><!-- /page-ufdbguard -->
+
+
+        </main>
+
+    </div>
+
+
+    <!-- Modal de criacao de blacklist -->
+    <dialog id="ufdb-blacklist-create-dialog"
+            class="ufdb-create-dialog"
+            aria-labelledby="ufdb-create-title">
+
+        <form id="ufdb-blacklist-create-form"
+              class="ufdb-create-form"
+              method="dialog">
+
+            <div class="ufdb-create-header">
+                <h3 id="ufdb-create-title">
+                    Nova blacklist
+                </h3>
+
+                <button type="button"
+                        id="ufdb-create-close"
+                        class="ufdb-create-close"
+                        aria-label="Fechar">
+                    &times;
+                </button>
+            </div>
+
+            <div class="ufdb-create-fields">
+
+                <div class="ufdb-create-field">
+                    <label for="ufdb-create-name">
+                        Nome da categoria
+                    </label>
+
+                    <input id="ufdb-create-name"
+                           class="ufdb-create-input"
+                           type="text"
+                           placeholder="Rule_Exemplo"
+                           maxlength="64"
+                           autocomplete="off"
+                           spellcheck="false"
+                           required
+                           autofocus>
+                </div>
+
+                <div class="ufdb-create-field">
+                    <label for="ufdb-create-domains">
+                        Domínios iniciais (opcional)
+                    </label>
+
+                    <textarea id="ufdb-create-domains"
+                              class="config-textarea ufdb-create-textarea"
+                              placeholder="Insira um domínio por linha..."
+                              spellcheck="false"></textarea>
+                </div>
+
+                <p class="ufdb-muted ufdb-create-path">
+                    Diretório:
+                    <code>/var/ufdbguard/blacklists/</code>
+                </p>
+
+                <p id="ufdb-create-status"
+                   class="ufdb-create-status"
+                   role="status"
+                   hidden></p>
+
+            </div>
+
+            <div class="ufdb-create-actions">
+
+                <button type="button"
+                        id="ufdb-create-cancel"
+                        class="config-button config-button-secondary">
+                    Cancelar
+                </button>
+
+                <button type="submit"
+                        id="ufdb-create-submit"
+                        class="config-button">
+                    Criar blacklist
+                </button>
+
+            </div>
+
+        </form>
+
+    </dialog>
+
+    <script src="/static/js/app.js?v=92"></script>
+    <script src="/static/js/ufdb-blacklists.js?v=14"></script>
+</body>
+</html>

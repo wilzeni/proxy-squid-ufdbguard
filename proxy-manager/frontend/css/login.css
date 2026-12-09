@@ -1,0 +1,255 @@
+/* ========================================
+   PROXY MANAGER - LOGIN
+   Identidade visual PROXY
+   ======================================== */
+
+/* Fonte oficial Maven Pro */
+
+@font-face {
+    font-family: "Maven Pro";
+    src: url("/static/fonts/MavenPro-Regular.ttf")
+         format("truetype");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Maven Pro";
+    src: url("/static/fonts/MavenPro-Medium.ttf")
+         format("truetype");
+    font-weight: 500;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Maven Pro";
+    src: url("/static/fonts/MavenPro-SemiBold.ttf")
+         format("truetype");
+    font-weight: 600;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Maven Pro";
+    src: url("/static/fonts/MavenPro-Bold.ttf")
+         format("truetype");
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+}
+
+/* Cores institucionais */
+
+:root {
+    --proxy-blue: #2586ff;
+    --proxy-dark-blue: #134480;
+    --proxy-red: #e52b28;
+
+    --background: #f3f6fa;
+    --card-bg: #ffffff;
+    --text-primary: #19263b;
+    --text-secondary: #63748a;
+    --border-color: #d7e1ed;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: "Maven Pro", Arial, sans-serif;
+    font-size: 14px;
+    background: var(--background);
+    color: var(--text-primary);
+}
+
+/* Layout */
+
+.login-container {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+/* Cartao central */
+
+.login-card {
+    background: var(--card-bg);
+    width: 100%;
+    max-width: 420px;
+    padding: 40px 36px;
+
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+
+    box-shadow:
+        0 12px 36px rgba(19, 68, 128, 0.07);
+}
+
+/* Cabecalho */
+
+.login-header {
+    text-align: center;
+    margin-bottom: 32px;
+}
+
+.login-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 72px;
+    height: 72px;
+    margin: 0 auto 20px;
+
+    background: var(--proxy-dark-blue);
+    color: #ffffff;
+    border-radius: 18px;
+
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -1px;
+}
+
+.login-header h1 {
+    font-size: 23px;
+    font-weight: 700;
+    color: var(--proxy-dark-blue);
+    margin: 0 0 10px;
+}
+
+.login-header p {
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 0;
+}
+
+/* Campos */
+
+.form-group {
+    margin-bottom: 20px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--proxy-dark-blue);
+}
+
+.form-group input {
+    width: 100%;
+    padding: 13px 14px;
+
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--text-primary);
+
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+
+    outline: none;
+    transition:
+        border-color 0.2s,
+        box-shadow 0.2s;
+}
+
+.form-group input::placeholder {
+    color: #94a3b8;
+}
+
+.form-group input:focus {
+    border-color: var(--proxy-blue);
+    box-shadow:
+        0 0 0 3px rgba(37, 134, 255, 0.12);
+}
+
+/* Botao de login */
+
+button {
+    width: 100%;
+    padding: 14px;
+    margin-top: 8px;
+
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+
+    background: var(--proxy-blue);
+    color: #ffffff;
+
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+
+    transition:
+        background 0.2s,
+        transform 0.2s;
+}
+
+button:hover {
+    background: var(--proxy-dark-blue);
+}
+
+button:active {
+    transform: translateY(1px);
+}
+
+button:focus-visible {
+    outline: 3px solid var(--proxy-dark-blue);
+    outline-offset: 3px;
+}
+
+/* Mensagem de erro */
+
+.login-error {
+    background: #fdebea;
+    color: #b42318;
+
+    padding: 12px;
+    margin-bottom: 20px;
+
+    border: 1px solid #f8c9c5;
+    border-radius: 8px;
+
+    font-size: 13px;
+    text-align: center;
+}
+
+.login-error[hidden] {
+    display: none;
+}
+
+/* Rodape */
+
+.login-footer {
+    text-align: center;
+    margin-top: 28px;
+}
+
+.login-footer p {
+    color: #94a3b8;
+    font-size: 12px;
+}
+
+/* Responsividade */
+
+@media (max-width: 480px) {
+    .login-card {
+        padding: 30px 22px;
+    }
+
+    .login-header h1 {
+        font-size: 21px;
+    }
+}

@@ -73,6 +73,12 @@ These settings support domain membership and identity integration. Configuration
 
 ## 5. ufdbGuard User Sources and Policies
 
-The ufdbGuard configuration defines multiple user sources through `execuserlist` scripts. These sources can provide information used to associate clients with the appropriate filtering policies.
+ufdbGuard can define user sources through `execuserlist` scripts. The distributed example uses a single domain category and does not include directory lookup scripts. These sources can provide information used to associate clients with the appropriate filtering policies.
 
 The configuration also supports sources based on client IP addresses, allowing filtering behavior to be associated with specific clients or groups of clients.
+
+## Deployment prerequisites
+
+Install the required AD clients (`krb5-user`, `samba`, `winbind`, `libnss-winbind`, `libpam-winbind`, `ldap-utils`, and `libsasl2-modules-gssapi-mit`) when using domain integration. Configure DNS and synchronized time, customize the Samba and Kerberos examples, validate with `testparm` and join the domain using an authorized administrator. Obtain a dedicated HTTP service principal and protected keytab through your AD provisioning process; do not overwrite the machine keytab or commit it. Verify the exact SPN, realm, key version and Squid account read access before enabling Negotiate. This repository does not create AD accounts or SPNs automatically.
+
+The single-category example needs no directory lookup ticket. For future `execuserlist` policies, design the lookup scripts, restricted Kerberos cache and renewal service for your environment. The reference validation code uses `FILE:/run/ufdb-kerberos/krb5cc`; ensure the required cache is accessible to the intended service identity and account for the helper's AF_UNIX sandbox restriction. A domain-backed filter policy requires separate end-to-end validation, not only a successful domain join.

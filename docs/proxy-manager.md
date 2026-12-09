@@ -1,0 +1,128 @@
+# Install Proxy Manager
+
+Use a fresh lab VM with the prerequisites in [installation](installation.md). These steps describe manual deployment, not a verified unattended installer. Run from the root of the reviewed generic repository. Do not deploy over a running installation. Keep the web account unprivileged and the installed code root-owned.
+
+## 1. Account and files
+
+```bash
+REPO="$PWD"
+getent group web-admin || sudo groupadd --system web-admin
+id web-admin || sudo useradd --system --gid web-admin --no-create-home --shell /usr/sbin/nologin web-admin
+id web-admin
+```
+
+If this account already exists, verify that it has no unrelated privileges. Inspect the source tree for symbolic links, secrets and unexpected files before deploying. Do not install `.git`, local configuration files, backups or generated auth bundles.
+
+```bash
+sudo install -d -o root -g root -m 0755 /opt/debian-squid-ufdbguard/proxy-manager /opt/proxy-manager
+sudo cp -r proxy-manager/backend proxy-manager/frontend /opt/debian-squid-ufdbguard/proxy-manager/
+sudo install -o root -g root -m 0644 proxy-manager/requirements.txt /opt/debian-squid-ufdbguard/proxy-manager/requirements.txt
+sudo chown -R root:root /opt/debian-squid-ufdbguard/proxy-manager
+sudo chmod -R u=rwX,go=rX /opt/debian-squid-ufdbguard/proxy-manager
+sudo python3 -m venv /opt/proxy-manager/venv
+sudo /opt/proxy-manager/venv/bin/python -m pip install -r proxy-manager/requirements.txt
+sudo /opt/proxy-manager/venv/bin/python -m pip check
+```
+
+Install all 18 administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
+
+```bash
+sudo install -o root -g root -m 0644 proxy-manager/admin/*.py /usr/local/sbin/
+sudo install -d -o root -g web-admin -m 0750 /etc/proxy-manager /var/lib/proxy-manager
+```
+
+## 2. Create credentials and render deployment files
+
+Choose a lowercase fully qualified DNS hostname and configure its DNS record. The example hostname is fictional. Run the provisioner interactively; it requests a unique password twice without echoing it. A generated bundle is not a public artifact.
+
+```bash
+HOSTNAME_PUBLIC=proxy.example.test
+PRIVATE=$(sudo mktemp -d /var/tmp/proxy-deploy-XXXXXXXX)
+sudo /opt/proxy-manager/venv/bin/python proxy-manager/scripts/provision-auth.py \
+  --username admin --output "$PRIVATE/auth-bundle"
+sudo /usr/bin/python3 -I -B proxy-manager/scripts/render-deployment.py \
+  --hostname "$HOSTNAME_PUBLIC" --output "$PRIVATE/rendered"
+```
+
+Use a fresh target; the provisioner refuses existing output. Check that all three target files are absent before installation. If any exist, stop and handle migration or rotation separately.
+
+```bash
+sudo test ! -e /etc/proxy-manager/admin.json
+sudo test ! -e /etc/proxy-manager/session.key
+sudo test ! -e /etc/proxy-manager/proxy-manager.env
+sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/admin.json" /etc/proxy-manager/admin.json
+sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/session.key" /etc/proxy-manager/session.key
+sudo install -o root -g web-admin -m 0640 "$PRIVATE/rendered/proxy-manager.env" /etc/proxy-manager/proxy-manager.env
+sudo -u web-admin test -r /etc/proxy-manager/admin.json
+sudo -u web-admin test -r /etc/proxy-manager/session.key
+sudo -u web-admin test ! -w /etc/proxy-manager/admin.json
+sudo -u web-admin test ! -w /etc/proxy-manager/session.key
+```
+
+Do not print authentication file contents. Keep the generated directory private until deployment is verified; then securely manage or remove the staging copies according to local policy. Session signing material must not be shared between installations.
+
+## 3. Runtime, logs and systemd
+
+Install the runtime and persistent state directory definitions before activating either socket or the bootstrap. Socket activation alone does not create the administrative StateDirectory until the helper starts; bootstrap needs it earlier. The generated drop-ins contain the actual ufdb account UID and GID, not fixed identifiers. Do not install `.in` templates as live units.
+
+```bash
+sudo install -m 0644 -o root -g root proxy-manager/tmpfiles.d/proxy-manager.conf /etc/tmpfiles.d/proxy-manager.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/proxy-manager.conf
+sudo cp -r "$PRIVATE/rendered/systemd/." /etc/systemd/system/
+sudo stat -c '%a %U:%G %n' /run/proxy-manager /var/lib/proxy-ufdb-admin
+# Expected: 750 root:web-admin (runtime), 700 root:web-admin (state).
+sudo test -d /var/lib/proxy-ufdb-admin
+```
+
+The Squid access log is read by the monitoring backend. Preserve its configured log format. Grant only required read access; verify the ACL survives rotation. Do not add web-admin to privileged groups. The reference log directory is traversable and the ufdbGuard helper obtains log access via the `ufdb` supplementary group.
+
+```bash
+sudo setfacl -m u:web-admin:r-- /var/log/squid/access.log
+sudo setfacl -m d:u:web-admin:r-- /var/log/squid
+sudo -u web-admin test -r /var/log/squid/access.log
+sudo systemctl daemon-reload
+sudo systemd-analyze verify proxy-manager.service proxy-squid-admin.service proxy-ufdb-admin.service proxy-squid-admin.socket proxy-ufdb-admin.socket proxy-ufdb-bootstrap.service
+sudo systemctl enable --now proxy-squid-admin.socket proxy-ufdb-admin.socket
+sudo systemctl enable --now proxy-ufdb-bootstrap.service
+sudo journalctl -u proxy-ufdb-bootstrap.service -n 20 --no-pager
+# Confirm successful load evidence before starting the panel.
+sudo systemctl enable --now proxy-manager.service
+```
+
+The bootstrap is a oneshot service; inactive after a successful execution is normal. It is linked to ufdbguard.service and requests one administrative reload when startup evidence requires it. If it fails, inspect its journal and the daemon logs before proceeding.
+
+The two administrative services are socket-activated and may remain inactive until first use. Do not manually chmod sockets to 0666 or grant unrestricted sudo. Confirm backend and socket status, the loopback listener and access restrictions. The helpers' transaction state is private and must not be deleted to force an operation.
+
+```bash
+sudo systemctl status proxy-manager.service proxy-squid-admin.socket proxy-ufdb-admin.socket --no-pager
+sudo stat -c '%a %U:%G %n' /run/proxy-manager/*.sock
+sudo ss -lntp | grep ':8088'
+```
+
+## 4. TLS and Nginx
+
+Obtain a certificate valid for the chosen DNS hostname from a trusted internal or public CA. Place the certificate (including any required intermediate chain) at `/etc/nginx/ssl/proxy/proxy.crt` and its private key at `/etc/nginx/ssl/proxy/proxy.key`. Do not copy another installation's keys. Secure the key as root:root 0600 and trust the issuing CA on clients. The repository does not supply a certificate or key.
+
+```bash
+sudo install -d -o root -g root -m 0750 /etc/nginx/ssl/proxy
+# Install your own certificate and private key here before proceeding.
+sudo test -s /etc/nginx/ssl/proxy/proxy.crt
+sudo test -s /etc/nginx/ssl/proxy/proxy.key
+sudo chmod 0600 /etc/nginx/ssl/proxy/proxy.key
+sudo install -m 0644 -o root -g root "$PRIVATE/rendered/nginx/proxy-manager" /etc/nginx/sites-available/proxy-manager
+sudo ln -s /etc/nginx/sites-available/proxy-manager /etc/nginx/sites-enabled/proxy-manager
+```
+
+On the dedicated fresh VM only, remove the distribution's default enabled site symlink if it is unnecessary. Inspect all other site configurations before changing them. Keep the management interface on an administration-only network and validate the certificate before entering credentials.
+
+```bash
+sudo nginx -t
+sudo systemctl enable --now nginx.service
+sudo systemctl status nginx.service --no-pager
+```
+
+Open the configured HTTPS URL in a browser. Test the correct administrator credentials and a rejected password, logout, session invalidation, dashboard metrics, and read-only views. Test save and apply separately and verify that invalid configuration is rejected. Create, edit and delete fictional categories in the lab, validate compiled files, and verify that configured-category deletion is rejected; remove all references and the category declaration through an administrator-managed configuration change outside the panel, validate and apply successfully before deleting a now-unconfigured category. The validator requires at least one configured category; the panel cannot remove the example category declaration or the last category in this release. Use a snapshot and verify service integrity after each test. Reboot and check runtime directory and socket permissions, bootstrap evidence and filtering again. Test fail-closed behavior on the lab only; verify recovery after the filter returns (see troubleshooting). Never weaken origin or cookie validation to make a test pass.
+
+## 5. Operational notes
+
+The generic example uses no directory user-list scripts. The ufdbGuard validation code has a reference Kerberos cache path; a missing cache is not needed for the example but directory-backed policies must be provisioned and validated separately. Keep service sandboxing intact. Review [security](security.md) and [troubleshooting](troubleshooting.md).

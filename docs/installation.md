@@ -1,199 +1,146 @@
-﻿# Installation Guide
+# Manual installation (Debian 12)
 
-## Overview
+**Reference validation:** the consolidated distribution passed installation, HTTPS functional checks and reboot on Debian 12 with IP-only client access, after the state-directory initialization correction included in this release. AD/Kerberos was not tested in that final lab. Use a dedicated lab VM and a snapshot. Do not run these commands on an existing production proxy. Review each command and stop on errors. There is no Ansible installer yet.
 
-This guide documents the installation prerequisites and manual compilation workflow for a Debian 12 web proxy using Squid and ufdbGuard.
+## 1. Prerequisites
 
-The ufdbGuard procedure is based on the deployment experience with version 1.35.8. Build dependencies and installation paths may differ in other versions.
+Use Debian 12, a static address or DHCP reservation, working DNS, synchronized time, an administrator with sudo and outbound access to the package and source repositories. Permit SSH from the administration network, TCP 3128 only from intended clients, and TCP 443 (optionally 80 for redirect) only from authorized administrators. Keep TCP 3977 and 8088 on loopback.
 
-## Requirements
-
-- Debian 12 (Bookworm)
-- Squid 5.7-2+deb12u6
-- ufdbGuard 1.35.8
-- Kerberos 1.20.1-2+deb12u5
-- Winbind 4.17.12+dfsg-0+deb12u4
-
-### Software Components
-
-| Component              | Purpose 
-|------------------------|---------
-| Squid                  | HTTP/HTTPS proxy and access-control engine 
-| ufdbGuard              | URL filtering and policy enforcement integration 
-| build-essential        | Compiler, linker, Make, and essential build tools 
-| zlib development files | Compression library headers and development files 
-| bzip2 and libbz2-dev   | Bzip2 utilities and development files 
-| libssl-dev             | OpenSSL development files 
-| netcat-openbsd         | Network diagnostic utility 
-| wget                   | Download the source archive 
-| tar                    | Extract the source archive 
-
-## 1. Install Squid
-
-Install Squid from the configured Debian repositories:
+The reference versions are Squid 5.7, ufdbGuard 1.35.8, Python 3.11 and Nginx 1.22. Use maintained Debian updates. Other component versions, especially different ufdbGuard compiler output, need separate validation.
 
 ```bash
 sudo apt update
-sudo apt install -y squid
+sudo apt install squid squidclient nginx python3 python3-venv acl git curl \
+  ca-certificates openssl build-essential zlib1g-dev libbz2-dev bzip2 \
+  libssl-dev netcat-openbsd wget logrotate
 ```
 
-Verify the installation:
+On the fresh lab only, stop Squid and Nginx until their reviewed configurations are ready:
 
 ```bash
-squid -v
-systemctl status squid --no-pager
+sudo systemctl stop squid nginx
 ```
 
-Squid configuration and integration with ufdbGuard are covered separately.
-
-## 2. Install ufdbGuard Build Dependencies
-
-Update package metadata and install the required build tools and libraries:
+Clone the public repository to a user-owned working directory (after the release is available). Run subsequent commands from its root unless indicated otherwise.
 
 ```bash
-sudo apt update
-sudo apt install -y \
-    build-essential \
-    gcc \
-    zlib1g-dev \
-    libbz2-dev \
-    bzip2 \
-    libssl-dev \
-    netcat-openbsd \
-    wget
+git clone https://github.com/wilzeni/debian-squid-ufdbguard.git
+cd debian-squid-ufdbguard
+REPO="$PWD"
 ```
 
-These packages provide the compiler toolchain, compression and SSL development libraries, download utility, and network diagnostic tool used by this deployment procedure.
+## 2. Build ufdbGuard
 
-## 2.1. Download and Extract ufdbGuard
-
-Download the ufdbGuard 1.35.8:
+Download version 1.35.8 from the upstream distribution site. Verify the source archive against trusted upstream release information before extracting it. The repository does not redistribute the upstream binary, source archive or commercial databases.
 
 ```bash
+BUILD=$(mktemp -d)
+cd "$BUILD"
 wget https://www.urlfilterdb.com/files/downloads/ufdbGuard-1.35.8.tar.gz
-```
-
-Extract the archive:
-
-```bash
+# Verify the downloaded archive before continuing.
 tar -xzf ufdbGuard-1.35.8.tar.gz
 cd ufdbGuard-1.35.8
-```
-
-Confirm that the source directory contains the `configure` script before continuing.
-
-## 2.2. Configure and Compile
-
-Make standard system paths available to the current shell:
-
-```bash
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/ufdbguard/bin
-```
-
-Configure the source:
-
-```bash
 ./configure
-```
-
-If configuration completes successfully, compile the program:
-
-```bash
 make
 ```
 
-Review the output and resolve any compilation errors before installing.
-
-
-## 2.3. Create the Service Account
-
-Create a dedicated system group and service account:
+Create the service account if it does not already exist; never assign a fixed UID or GID. Inspect pre-existing accounts rather than silently reusing them.
 
 ```bash
-sudo groupadd -r ufdb
-sudo useradd -r -g ufdb -s /bin/false ufdb
-```
-
-If the group or account already exists, inspect it before attempting to create it again.
-
-## 2.4. Install ufdbGuard
-
-Install the compiled files:
-
-```bash
+getent group ufdb || sudo groupadd --system ufdb
+id ufdb || sudo useradd --system --gid ufdb --no-create-home --shell /usr/sbin/nologin ufdb
 sudo make install
+cd "$REPO"
 ```
 
-The deployment documented here uses `/usr/local/ufdbguard/` as the expected installation prefix. The actual paths depend on the build configuration and installation output.
-
-Inspect the installed files before creating symbolic links.
-
-
-## 2.5. Configure Command Paths with Symbolic Links
-
-### Why Symbolic Links Were Used
-
-During this deployment, ufdbGuard executables were installed under `/usr/local/ufdbguard/bin/`.
-
-Some commands or integration scripts may expect executables to be available through standard system directories, such as `/usr/sbin/` or `/usr/local/bin/`.
-
-Symbolic links provide alternative paths to existing executables without duplicating the files.
-
-**Important:** These symbolic links are specific to the reference environment and are not a universal ufdbGuard installation requirement. Other installations may use different paths or may not require additional links.
-
-### Verify the Installation Paths
-
-Before creating links, confirm that the source executables exist:
+Confirm the installation paths. The reference uses the default build configuration and `/usr/local/ufdbguard` as its prefix.
 
 ```bash
-ls -l /usr/local/ufdbguard/bin/ufdbgclient
-ls -l /usr/local/ufdbguard/bin/ufdbGenTable
+ls -l /usr/local/ufdbguard/bin/{ufdbguardd,ufdbgclient,ufdbGenTable}
+ldd /usr/local/ufdbguard/bin/ufdbguardd
 ```
 
-Inspect the destination paths as well, because `ln -sf` may replace an existing file or symbolic link.
-
-### Create the Symbolic Links
-
-In the reference environment, the following links were used:
+The panel expects the compiler at `/usr/local/bin/ufdbGenTable`. Create this link only if the destination is absent; otherwise verify that it resolves to the intended installed executable. Do not overwrite an unrelated executable.
 
 ```bash
-sudo ln -sf /usr/local/ufdbguard/bin/ufdbgclient /usr/sbin/ufdbgclient
-sudo ln -sf /usr/local/ufdbguard/bin/ufdbgclient /usr/sbin/ufdbclient
-sudo ln -sf /usr/local/ufdbguard/bin/ufdbGenTable /usr/local/bin/ufdbGenTable
+sudo ln -s /usr/local/ufdbguard/bin/ufdbGenTable /usr/local/bin/ufdbGenTable
 ```
 
-The links serve the following purposes:
+## 3. Initialize the filtering database
 
-- `/usr/sbin/ufdbgclient`: provides an alternative command path for `ufdbgclient`.
-- `/usr/sbin/ufdbclient`: provides a compatibility alias where required by the deployed configuration.
-- `/usr/local/bin/ufdbGenTable`: makes the table-generation utility available through `/usr/local/bin/`.
-
-Create only the links required by the actual installation and integration configuration.
-
-### Verify the Symbolic Links
-
-Inspect the links:
+Do not copy any real filtering data from another organization. Create the directories and the one fictional category. These commands are for a new installation only; check for existing content first.
 
 ```bash
-ls -l /usr/sbin/ufdbgclient
-ls -l /usr/sbin/ufdbclient
-ls -l /usr/local/bin/ufdbGenTable
+sudo install -d -o ufdb -g ufdb -m 0755 /var/ufdbguard /var/ufdbguard/blacklists /var/ufdbguard/logs
+sudo install -d -o ufdb -g ufdb -m 0770 /var/ufdbguard/blacklists/cache.execlists
+sudo install -d -o ufdb -g ufdb -m 0755 /var/ufdbguard/blacklists/Example_Blocklist
+sudo install -o ufdb -g ufdb -m 0644 \
+  examples/blacklists/Example_Blocklist/domains \
+  /var/ufdbguard/blacklists/Example_Blocklist/domains
+sudo -u ufdb /usr/local/bin/ufdbGenTable -W -n -F 2.2 -t Example_Blocklist \
+  -d /var/ufdbguard/blacklists/Example_Blocklist/domains
+sudo test -s /var/ufdbguard/blacklists/Example_Blocklist/domains.ufdb
+sudo chown ufdb:ufdb /var/ufdbguard/blacklists/Example_Blocklist/domains.ufdb
+sudo chmod 0644 /var/ufdbguard/blacklists/Example_Blocklist/domains.ufdb
+sudo setfacl -m u:root:rwx,m::rwx /var/ufdbguard/blacklists/Example_Blocklist
+getfacl -p /var/ufdbguard/blacklists/Example_Blocklist
 ```
 
-Confirm that each link points to an existing executable. If a link is broken, verify the installation prefix and the actual executable location before recreating it.
+Review all compiler messages; a zero exit status alone does not prove all entries were accepted. The expected category ACL is `user::rwx`, `user:root:rwx`, `group::r-x`, `mask::rwx`, `other::r-x`, with owner/group `ufdb:ufdb` and effective mode 0775. The two files must be regular, single-link files owned by ufdb:ufdb with mode 0644. The database root stays 0755; do not grant web-admin write access. Keep any upstream-generated database metadata intact; do not invent or copy a marker from a different deployment.
 
-Finally, test the relevant command using the options supported by the installed ufdbGuard version.
+## 4. Configure and start ufdbGuard
 
+Inspect and customize the example configuration. Install it only after saving any package-generated configuration outside the repository. The example uses the single local category, not directory-based user sources.
 
-## 3. Post-Installation Validation
+```bash
+sudo install -d -o root -g root -m 0755 /usr/local/ufdbguard/etc
+sudo install -o root -g root -m 0644 configs/ufdbGuard.conf /usr/local/ufdbguard/etc/ufdbGuard.conf
+sudo install -o root -g root -m 0644 configs/tmpfiles.d/ufdbguard.conf /etc/tmpfiles.d/ufdbguard.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/ufdbguard.conf
+sudo install -o root -g root -m 0644 configs/systemd/ufdbguard.service /etc/systemd/system/ufdbguard.service
+sudo systemctl daemon-reload
+sudo systemd-analyze verify /etc/systemd/system/ufdbguard.service
+sudo -u ufdb /usr/local/ufdbguard/bin/ufdbguardd -c /usr/local/ufdbguard/etc/ufdbGuard.conf -C verify
+```
 
-Before integrating ufdbGuard with Squid, verify:
+Review validation output, including evidence that the configuration was read. This is an initial pre-start check on the lab VM, not a command to execute alongside an active production daemon. The supplied unit is a candidate adapted from the reference service; inspect vendor unit and overrides, and resolve conflicts before enabling it.
 
-- The installed ufdbGuard version and executable paths.
-- Ownership and permissions of required files and directories.
-- The service account and its access to required resources.
-- Availability and generation of the URL filtering database.
-- The ufdbGuard service status, where applicable.
-- Squid-to-ufdbGuard integration and filtering behavior.
-- Logs and error messages during startup and test requests.
+```bash
+sudo systemctl enable --now ufdbguard.service
+sudo systemctl status ufdbguard.service --no-pager
+sudo journalctl -u ufdbguard.service -n 50 --no-pager
+sudo ss -lntp | grep ':3977'
+sudo stat /run/ufdbguard/ufdbguardd.pid
+```
 
+Check that the process tracked by systemd is correct, the listener is local and the daemon log confirms the category loaded. A Kerberos cache is only needed when adding directory lookup policies; see [authentication](authentication.md). The example unit intentionally has no dependency on a domain-specific ticket renewal service.
+
+## 5. Configure Squid
+
+The distributed `configs/squid.conf` is a Kerberos example, not a working configuration with default credentials. Customize the client network and HTTP service principal. Ensure the helper binary and keytab are present and readable by the Squid account. Follow [authentication](authentication.md) for domain integration.
+
+For an isolated non-domain smoke test only, a reviewed copy can instead remove the `auth_param negotiate` lines and the `acl authenticated proxy_auth REQUIRED` line, then change `http_access allow localnet authenticated` to `http_access allow localnet`. This grants network-based access without user authentication. Restrict the client network and firewall to the test workstation; never expose such a proxy publicly. Do not use that mode as proof of Kerberos support.
+
+Ensure `url_rewrite_program` points to `/usr/local/ufdbguard/bin/ufdbgclient` and uses the local TCP 3977 endpoint. Review `include` files, ACL ordering, CONNECT and safe-port restrictions, and retain the fail-closed settings (`-e deny`, `url_rewrite_bypass off`) unless you explicitly accept the security consequences of a different policy. The ufdbGuard example also denies lookups during database reloads and fatal errors. The initial configuration must end in `http_access deny all`; do not add an unrestricted allow rule. Preserve the access log format consumed by the panel.
+
+```bash
+sudo install -d -o proxy -g proxy -m 0750 /var/log/squid/ufdbclient
+sudo cp -a /etc/squid/squid.conf /root/squid.conf.before-proxy-manager
+sudoedit /etc/squid/squid.conf
+# Insert the customized example configuration, then:
+sudo squid -k parse
+sudo systemctl enable --now squid.service
+sudo systemctl status squid.service --no-pager
+```
+
+From an authorized client, test allowed and denied destinations through the explicit proxy. For AD authentication, use a domain client with a valid service ticket and Negotiate support. For the isolated IP-only lab, a request such as `curl -x http://proxy.example.test:3128 http://example.com/` should be checked against the filter logs. Replace the hostname with your own; also test an allowed destination, HTTPS CONNECT, authentication failure and an unauthorized client. HTTPS CONNECT domain filtering does not decrypt HTTPS URLs.
+
+## 6. Install Proxy Manager
+
+Proceed to the [panel installation guide](proxy-manager.md) after Squid and ufdbGuard work independently. The panel installation enables the bootstrap unit, which establishes reload evidence via the administrative socket on each ufdbGuard startup.
+
+## 7. Release acceptance
+
+A clean VM must pass startup, reboot, filtering, authentication and management operations before the generic distribution is declared validated. See [troubleshooting](troubleshooting.md). Retain a local VM snapshot and test reports privately; never publish real logs, keytabs, credentials or site-specific configurations.
+
+Upstream release information: https://www.urlfilterdb.com/products/releases.html

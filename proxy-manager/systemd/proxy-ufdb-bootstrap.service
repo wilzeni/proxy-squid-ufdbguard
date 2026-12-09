@@ -1,0 +1,25 @@
+[Unit]
+Description=Proxy Manager - initial ufdbGuard load evidence
+Requisite=ufdbguard.service
+Requires=proxy-ufdb-admin.socket
+After=ufdbguard.service proxy-ufdb-admin.socket
+PartOf=ufdbguard.service
+Before=proxy-manager.service
+
+[Service]
+Type=oneshot
+User=root
+Group=web-admin
+SupplementaryGroups=ufdb
+ExecStart=/usr/bin/python3 -I -B /usr/local/sbin/proxy-ufdb-bootstrap.py
+TimeoutStartSec=150
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+AmbientCapabilities=
+
+[Install]
+WantedBy=ufdbguard.service

@@ -1,0 +1,30 @@
+[Unit]
+Description=proxy manager - FastAPI
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/proxy-manager/proxy-manager.env
+Type=exec
+
+User=web-admin
+Group=web-admin
+
+WorkingDirectory=/opt/debian-squid-ufdbguard/proxy-manager
+
+ExecStart=/opt/proxy-manager/venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8088
+
+Restart=on-failure
+RestartSec=5
+
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+ReadWritePaths=/var/lib/proxy-manager
+
+[Install]
+WantedBy=multi-user.target
