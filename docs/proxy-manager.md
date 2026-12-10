@@ -24,7 +24,7 @@ sudo /opt/proxy-manager/venv/bin/python -m pip install -r proxy-manager/requirem
 sudo /opt/proxy-manager/venv/bin/python -m pip check
 ```
 
-Install all 18 administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
+Install all 19 administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
 
 ```bash
 sudo install -o root -g root -m 0644 proxy-manager/admin/*.py /usr/local/sbin/
@@ -126,3 +126,7 @@ Open the configured HTTPS URL in a browser. Test the correct administrator crede
 ## 5. Operational notes
 
 The generic example uses no directory user-list scripts. The ufdbGuard validation code has a reference Kerberos cache path; a missing cache is not needed for the example but directory-backed policies must be provisioned and validated separately. Keep service sandboxing intact. Review [security](security.md) and [troubleshooting](troubleshooting.md).
+
+## Configuration rollback
+
+A successful configuration save preserves one previous version per service in a root-owned 0700 state directory. The rollback operation validates the current and previous SHA-256 hashes and the restored configuration. Restoring consumes the backup and writes the file without reloading the daemon. Review the restored file and use **Apply current file** to request a separate reload. Direct edits outside the panel may invalidate the available backup. This is not a substitute for independent system backups.

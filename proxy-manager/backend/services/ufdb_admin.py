@@ -43,6 +43,7 @@ def request_ufdb_admin(
     *,
     content: str | None = None,
     expected_sha256: str | None = None,
+    previous_sha256: str | None = None,
     name: str | None = None,
     expected_compiled_sha256: Any = _UNSET,
     confirm: Any = _UNSET,
@@ -60,6 +61,8 @@ def request_ufdb_admin(
         "validate",
         "save",
         "apply",
+        "rollback_status",
+        "rollback",
         "blacklist_update",
         "blacklist_create",
         "blacklist_local_update",
@@ -76,6 +79,8 @@ def request_ufdb_admin(
         "validate": {"content"},
         "save": {"content", "expected_sha256"},
         "apply": {"expected_sha256"},
+        "rollback_status": set(),
+        "rollback": {"expected_sha256", "previous_sha256"},
         "blacklist_update": {"name", "content", "expected_sha256"},
         "blacklist_create": {"name", "content"},
         "blacklist_local_update": {"name", "content", "expected_sha256"},
@@ -117,6 +122,13 @@ def request_ufdb_admin(
             )
 
         supplied_fields.add("expected_sha256")
+
+    if previous_sha256 is not None:
+        if not isinstance(previous_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", previous_sha256):
+            raise UfdbAdminError("SHA-256 de rollback invalido.")
+        supplied_fields.add("previous_sha256")
+    if action == "rollback" and (not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256)):
+        raise UfdbAdminError("SHA-256 atual invalido.")
 
     if expected_compiled_sha256 is not _UNSET:
 
@@ -188,6 +200,9 @@ def request_ufdb_admin(
 
     if expected_sha256 is not None:
         payload["expected_sha256"] = expected_sha256
+
+    if previous_sha256 is not None:
+        payload["previous_sha256"] = previous_sha256
 
     if expected_compiled_sha256 is not _UNSET:
         payload["expected_compiled_sha256"] = (

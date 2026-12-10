@@ -27,7 +27,7 @@ import subprocess
 import tempfile
 
 from pathlib import Path
-from proxy_ufdb_save import save_ufdb_config, read_snapshot
+from proxy_ufdb_save import save_ufdb_config, read_snapshot, exclusive_lock, ROLLBACK
 from proxy_ufdb_policy import check_ufdb_edit_policy
 from proxy_ufdb_apply import apply_ufdb_config
 from proxy_ufdb_blacklist_update import update_existing_blacklist
@@ -655,6 +655,17 @@ def handle_client(connection):
     # ========================================================
     # APPLY
     # ========================================================
+
+    elif action == "rollback_status" and set(request) == {"action"}:
+        with exclusive_lock():
+            response = ROLLBACK.status(read_snapshot()[0])
+
+    elif action == "rollback" and set(request) == {"action", "expected_sha256", "previous_sha256"} and isinstance(request["previous_sha256"], str):
+        if not UFDB_SAVE_ENABLED:
+            response = {"ok": False, "saved": False, "error": "Gravacao ufdbGuard desabilitada."}
+        else:
+            response = save_ufdb_config(None, request["expected_sha256"], validate_ufdb_config,
+                                        rollback_sha256=request["previous_sha256"])
 
     elif action == "apply":
 

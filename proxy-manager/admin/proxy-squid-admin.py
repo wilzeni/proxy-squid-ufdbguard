@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 
 from pathlib import Path
+from proxy_config_rollback import RollbackStore
 
 
 # ============================================================
@@ -41,6 +42,7 @@ SQUID_CONF = Path("/etc/squid/squid.conf")
 
 TEMP_ROOT = Path("/run/proxy-squid-admin")
 LOCK_FILE = TEMP_ROOT / "save.lock"
+ROLLBACK = RollbackStore("/var/lib/proxy-squid-admin")
 
 MAX_CONFIG_SIZE = 256 * 1024
 MAX_REQUEST_SIZE = MAX_CONFIG_SIZE * 2
@@ -335,7 +337,7 @@ def validate_config(content):
 # GRAVACAO
 # ============================================================
 
-def save_config(content, expected_sha256):
+def save_config(content, expected_sha256, *, rollback_sha256=None):
     """
     Valida e substitui o squid.conf.
     """
@@ -351,7 +353,7 @@ def save_config(content, expected_sha256):
         }
 
     try:
-        new_content = validate_content_type(content)
+        new_content = validate_content_type(content) if rollback_sha256 is None else None
 
     except (ValueError, UnicodeError) as error:
         return {
@@ -376,6 +378,13 @@ def save_config(content, expected_sha256):
                     "desde a ultima leitura."
                 ),
             }
+
+        if rollback_sha256 is not None:
+            try:
+                content = ROLLBACK.previous(original, rollback_sha256).decode("utf-8")
+                new_content = validate_content_type(content)
+            except (OSError, ValueError) as error:
+                return {"ok": False, "saved": False, "error": str(error)}
 
         if new_content == original:
             return {
@@ -459,6 +468,14 @@ def save_config(content, expected_sha256):
                     ),
                 }
 
+            # Commit intent before replacing the live configuration.
+            d = os.open(SQUID_CONF.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try: os.fsync(d)
+            finally: os.close(d)
+            intent = ROLLBACK.prepare(original, new_content, restoring=rollback_sha256 is not None)
+            after_intent, info = read_current_config()
+            if after_intent != original or not same_file_version(original_info, info):
+                return {"ok": False, "saved": False, "conflict": True, "error": "Configuracao mudou antes da substituicao."}
             os.replace(
                 temporary_path,
                 SQUID_CONF,
@@ -466,17 +483,20 @@ def save_config(content, expected_sha256):
 
             temporary_path = None
 
-            directory_fd = os.open(
-                SQUID_CONF.parent,
-                os.O_RDONLY | os.O_DIRECTORY,
-            )
-
             try:
-                os.fsync(directory_fd)
-
-            finally:
-                os.close(directory_fd)
-
+                directory_fd = os.open(
+                    SQUID_CONF.parent,
+                    os.O_RDONLY | os.O_DIRECTORY,
+                )
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                ROLLBACK.finish(intent, read_current_config()[0])
+            except (OSError, ValueError):
+                return {"ok": False, "saved": True, "applied": False,
+                        "status_uncertain": True, "sha256": calculate_hash(new_content),
+                        "error": "Gravacao realizada; estado final de rollback nao confirmado."}
             new_sha256 = calculate_hash(new_content)
 
             logger.info(
@@ -487,6 +507,7 @@ def save_config(content, expected_sha256):
             return {
                 "ok": True,
                 "saved": True,
+                "restored": rollback_sha256 is not None,
                 "applied": False,
                 "sha256": new_sha256,
                 "message": (
@@ -748,6 +769,13 @@ class AdminHandler(socketserver.StreamRequestHandler):
                     request.get("content"),
                     request.get("expected_sha256"),
                 )
+
+            elif action == "rollback_status" and set(request) == {"action"}:
+                with acquire_lock():
+                    response = ROLLBACK.status(read_current_config()[0])
+
+            elif action == "rollback" and set(request) == {"action", "expected_sha256", "previous_sha256"} and isinstance(request["previous_sha256"], str):
+                response = save_config(None, request["expected_sha256"], rollback_sha256=request["previous_sha256"])
 
             elif action == "apply":
                 response = apply_config(

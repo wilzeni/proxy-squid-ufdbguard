@@ -83,6 +83,9 @@ app = FastAPI(
 from backend.services.ufdb_admin_routes import router as ufdb_admin_router
 from backend.services.ufdb_blacklists_routes import router as ufdb_blacklists_router
 
+from backend.services.rollback_routes import router as rollback_router
+
+app.include_router(rollback_router)
 app.include_router(squid_admin_router)
 app.include_router(ufdb_admin_router)
 app.include_router(ufdb_blacklists_router)

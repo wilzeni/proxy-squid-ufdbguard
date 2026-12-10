@@ -47,8 +47,24 @@ server {
         proxy_next_upstream off;
     }
 
+    # Squid configuration save/apply/rollback.
+    location ~ ^/api/squid/config/(save|apply|rollback(/status)?)$ {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 40s;
+        proxy_next_upstream off;
+    }
+
     # Configuration save/apply: allow the administrative response to complete.
-    location ~ ^/api/ufdbguard/config/(save|apply)$ {
+    location ~ ^/api/ufdbguard/config/(save|apply|rollback(/status)?)$ {
         proxy_pass http://127.0.0.1:8088;
         proxy_http_version 1.1;
 

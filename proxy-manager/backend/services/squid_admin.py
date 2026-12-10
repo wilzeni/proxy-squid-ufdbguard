@@ -12,6 +12,7 @@ Este modulo nao executa comandos privilegiados.
 """
 
 import json
+import re
 import socket
 
 from typing import Any
@@ -36,6 +37,7 @@ def request_admin(
     *,
     content: str | None = None,
     expected_sha256: str | None = None,
+    previous_sha256: str | None = None,
 ) -> dict[str, Any]:
     """
     Envia uma requisicao ao auxiliar via socket Unix.
@@ -49,12 +51,24 @@ def request_admin(
         "validate",
         "save",
         "apply",
+        "rollback_status",
+        "rollback",
     }
 
     if action not in allowed_actions:
         raise SquidAdminError(
             "Operacao administrativa desconhecida."
         )
+
+    if action == "rollback_status" and any(v is not None for v in (content, expected_sha256, previous_sha256)):
+        raise SquidAdminError("Campos de rollback invalidos.")
+    if action == "rollback" and (content is not None or not all(
+        isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v)
+        for v in (expected_sha256, previous_sha256)
+    )):
+        raise SquidAdminError("Hashes de rollback invalidos.")
+    if action != "rollback" and previous_sha256 is not None:
+        raise SquidAdminError("Campo de rollback inesperado.")
 
     payload = {
         "action": action,
@@ -75,6 +89,9 @@ def request_admin(
             )
 
         payload["expected_sha256"] = expected_sha256
+
+    if previous_sha256 is not None:
+        payload["previous_sha256"] = previous_sha256
 
     try:
         request_bytes = (

@@ -282,6 +282,8 @@
                                 <span id="squid-config-meta">Somente leitura</span>
                             </div>
                             <div class="config-actions">
+                                <button id="squid-config-rollback" class="config-button config-button-secondary"
+                                        type="button" disabled>Restaurar anterior</button>
                                 <button id="squid-config-edit" class="config-button" type="button" disabled>Editar configuração</button>
                                 <button id="squid-config-reload" style="display:none" class="config-button config-button-secondary"
                                         type="button">Recarregar arquivo</button>
@@ -395,6 +397,8 @@
                                     </span>
                                 </div>
                                 <div class="config-actions">
+                                    <button id="ufdb-config-rollback" class="config-button config-button-secondary"
+                                        type="button" disabled>Restaurar anterior</button>
                                     <button id="ufdb-config-edit"
                                             class="config-button"
                                             type="button"
@@ -697,7 +701,24 @@
 
     </dialog>
 
-    <script src="/static/js/app.js?v=92"></script>
+    <dialog id="config-rollback-dialog" class="ufdb-create-dialog" aria-labelledby="config-rollback-title">
+        <form method="dialog" class="ufdb-create-form">
+            <div class="ufdb-create-header">
+                <h3 id="config-rollback-title">Restaurar configuração anterior</h3>
+                <button class="ufdb-create-close" type="submit" value="cancel" aria-label="Fechar">&times;</button>
+            </div>
+            <div class="ufdb-create-fields">
+                <p id="config-rollback-message" role="status"></p>
+                <p class="config-edit-warning">A restauração grava apenas o arquivo no disco. O serviço não será recarregado automaticamente. O backup será consumido após a restauração.</p>
+            </div>
+            <div class="ufdb-create-actions">
+                <button class="config-button config-button-secondary" type="submit" value="cancel" autofocus>Cancelar</button>
+                <button id="config-rollback-confirm" class="config-button" type="submit" value="restore" disabled>Restaurar arquivo</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script src="/static/js/app.js?v=93"></script>
     <script src="/static/js/ufdb-blacklists.js?v=14"></script>
 </body>
 </html>

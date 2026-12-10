@@ -7,7 +7,7 @@ Gravacao protegida do ufdbGuard.conf.
 - Validacao obrigatoria antes de gravar.
 - Substituicao atomica.
 - Preservacao das permissoes root:root 644.
-- Sem backup ou reload automatico.
+- Backup de rollback persistente; sem reload automatico.
 """
 
 import contextlib
@@ -19,6 +19,7 @@ import stat
 import tempfile
 
 from pathlib import Path
+from proxy_config_rollback import RollbackStore
 
 from proxy_ufdb_policy import check_ufdb_edit_policy
 
@@ -35,6 +36,7 @@ LOCK_PATH = Path(
     "/run/proxy-ufdb-admin/save.lock"
 )
 
+ROLLBACK = RollbackStore("/var/lib/proxy-ufdb-admin")
 MAX_CONFIG_SIZE = 256 * 1024
 
 SHA256_PATTERN = re.compile(
@@ -187,6 +189,7 @@ def save_ufdb_config(
     content,
     expected_sha256,
     validator,
+    *, rollback_sha256=None,
 ):
     """
     Valida e substitui o ufdbGuard.conf.
@@ -208,6 +211,9 @@ def save_ufdb_config(
             "saved": False,
             "error": "SHA-256 original invalido.",
         }
+
+    if rollback_sha256 is not None:
+        content = "rollback-placeholder"  # replaced under the lock below
 
     if not isinstance(content, str):
         return {
@@ -286,6 +292,15 @@ def save_ufdb_config(
                     "desde a ultima leitura."
                 ),
             }
+
+        if rollback_sha256 is not None:
+            try:
+                encoded = ROLLBACK.previous(current, rollback_sha256)
+                content = encoded.decode("utf-8")
+                if not encoded or b"\x00" in encoded:
+                    raise ValueError("Backup invalido.")
+            except (OSError, ValueError) as error:
+                return {"ok": False, "saved": False, "error": str(error)}
 
         # Verificar a politica dentro do bloqueio exclusivo.
         try:
@@ -412,6 +427,14 @@ def save_ufdb_config(
                     ),
                 }
 
+            d = os.open(CONFIG_PATH.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: os.fsync(d)
+            finally: os.close(d)
+            intent = ROLLBACK.prepare(current, encoded, restoring=rollback_sha256 is not None)
+            check_config_directory()
+            after_intent, info = read_snapshot()
+            if after_intent != current or not same_version(version, info):
+                return {"ok": False, "saved": False, "conflict": True, "error": "Configuracao mudou antes da substituicao."}
             os.replace(
                 temporary,
                 CONFIG_PATH,
@@ -448,9 +471,16 @@ def save_ufdb_config(
                     ),
                 }
 
+            try:
+                ROLLBACK.finish(intent, read_snapshot()[0])
+            except (OSError, ValueError):
+                return {"ok": False, "saved": True, "applied": False,
+                        "status_uncertain": True, "sha256": file_hash(encoded),
+                        "error": "Gravacao realizada; estado final de rollback nao confirmado."}
             return {
                 "ok": True,
                 "saved": True,
+                "restored": rollback_sha256 is not None,
                 "applied": False,
                 "sha256": file_hash(encoded),
                 "message": (
