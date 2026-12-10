@@ -8,7 +8,7 @@ Application source files, the Python environment and administrative helper modul
 
 ## Administrative authentication
 
-Generate unique administrative credentials for each installation with `proxy-manager/scripts/provision-auth.py`. Never deploy a default password or reuse another installation's session key.
+Generate unique administrative credentials for each installation with `proxy-manager/scripts/provision-auth.py`. Never deploy a default password or reuse authentication state from another installation.
 
 The web service requires read access to authentication material, not write access. The intended installed permissions are:
 
@@ -16,15 +16,19 @@ The web service requires read access to authentication material, not write acces
 |---|---|---|
 | /etc/proxy-manager | root:web-admin | 0750 |
 | /etc/proxy-manager/admin.json | root:web-admin | 0640 |
-| /etc/proxy-manager/session.key | root:web-admin | 0640 |
+| /var/lib/proxy-manager | root:web-admin | 0750 |
+| /var/lib/proxy-manager/auth-state | web-admin:web-admin | 0700 |
+| Session database | web-admin:web-admin | 0600 |
 | /run/proxy-manager | root:web-admin | 0750 |
 | Administrative sockets | root:web-admin | 0660 |
 
-The session signing key consists of 64 lowercase hexadecimal characters generated from secure randomness. The credential generator produces a private bundle; installation of the bundle is a separate operation.
+Sessions use opaque 256-bit random tokens and store only their SHA-256 digests in SQLite. Cookies are Secure, HttpOnly and SameSite=Strict. Logout revokes the token at the server. Sessions expire after 60 minutes or 15 minutes of inactivity; background dashboard polling does not extend the idle deadline. Credential changes invalidate existing sessions. Login admission is persistent: five attempts per IP and 30 globally per rolling minute, including successful logins. Nginx has an additional POST login limit. These limits can temporarily reject legitimate administrators.
+
+The backend has an empty capability bounding set, restricted address families and write access limited to the session state. The administrative helpers retain their separate privileges.
 
 ## HTTPS
 
-Use a trusted certificate valid for the configured management hostname. Restrict management access to authorized networks. Do not expose FastAPI directly to clients. Do not disable Secure, HttpOnly, SameSite or request-origin protections to work around deployment issues.
+Use a trusted certificate valid for the configured management hostname. Restrict management access to authorized networks. Do not expose FastAPI directly to clients. Nginx overwrites forwarded IP headers; Uvicorn trusts only its local proxy. Local processes able to contact loopback are inside this trust boundary. All mutating methods require the configured HTTPS Origin and Host. CSP disallows inline scripts, permits inline styles for the existing dashboard, and HSTS starts at 24 hours without subdomain coverage. Do not disable Secure, HttpOnly, SameSite or request-origin protections to work around deployment issues.
 
 ## Filtering data and logs
 

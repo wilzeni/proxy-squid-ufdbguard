@@ -1,9 +1,18 @@
-# proxy manager
+# Include within http context; an empty key does not count GET/HEAD requests.
+map $request_method $proxy_manager_login_limit_key {
+    default "";
+    POST $binary_remote_addr;
+}
+limit_req_zone $proxy_manager_login_limit_key zone=proxy_manager_login:1m rate=10r/m;
+
+# Proxy Manager
 # HTTPS with a certificate issued by a trusted CA
 
 server {
     listen 80;
     server_name @PROXY_HOSTNAME@;
+    server_tokens off;
+    if ($host != @PROXY_HOSTNAME@) { return 421; }
 
     return 301 https://@PROXY_HOSTNAME@$request_uri;
 }
@@ -11,6 +20,8 @@ server {
 server {
     listen 443 ssl;
     server_name @PROXY_HOSTNAME@;
+    server_tokens off;
+    if ($host != @PROXY_HOSTNAME@) { return 421; }
 
     # Certificado HTTPS e chave privada
     ssl_certificate /etc/nginx/ssl/proxy/proxy.crt;
@@ -30,6 +41,16 @@ server {
     # Limite das requisicoes
     client_max_body_size 512k;
 
+    # Security: all locations inherit these headers (including error responses).
+    add_header Strict-Transport-Security "max-age=86400" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Frame-Options DENY always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control no-store always;
+
 
     # Atualizacao administrativa das Blacklists
     location ~ ^/api/ufdbguard/blacklists/(create|[A-Za-z0-9_-]+/(update|delete))$ {
@@ -39,7 +60,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_connect_timeout 5s;
         proxy_send_timeout 30s;
@@ -47,7 +68,6 @@ server {
         proxy_next_upstream off;
     }
 
-    # Squid configuration save/apply/rollback.
     location ~ ^/api/squid/config/(save|apply|rollback(/status)?)$ {
         proxy_pass http://127.0.0.1:8088;
         proxy_http_version 1.1;
@@ -55,7 +75,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_connect_timeout 5s;
         proxy_send_timeout 30s;
@@ -63,7 +83,6 @@ server {
         proxy_next_upstream off;
     }
 
-    # Configuration save/apply: allow the administrative response to complete.
     location ~ ^/api/ufdbguard/config/(save|apply|rollback(/status)?)$ {
         proxy_pass http://127.0.0.1:8088;
         proxy_http_version 1.1;
@@ -71,11 +90,28 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_connect_timeout 5s;
         proxy_send_timeout 30s;
         proxy_read_timeout 85s;
+        proxy_next_upstream off;
+    }
+
+    location = /login {
+        limit_req zone=proxy_manager_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 30s;
         proxy_next_upstream off;
     }
 
@@ -86,7 +122,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_connect_timeout 5s;
         proxy_send_timeout 30s;

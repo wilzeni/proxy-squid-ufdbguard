@@ -12,7 +12,7 @@ jobs:
   baseline:
     name: Source and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,8 +34,16 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/proxy-ci-venv"
           "$RUNNER_TEMP/proxy-ci-venv/bin/python" -m pip install -r tests/requirements.txt
-      - name: Test rollback API and Unix socket transport
+      - name: Test authentication, sessions, audit and rollback API
         env:
           PROXY_MANAGER_HOSTNAME: proxy.example.test
         run: |
           "$RUNNER_TEMP/proxy-ci-venv/bin/python" -m unittest discover -s tests/integration -v
+      - name: Ensure Nginx is available on the disposable runner
+        run: |
+          if ! command -v nginx >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: Test isolated HTTPS reverse proxy
+        run: python3 tests/http/test_nginx.py

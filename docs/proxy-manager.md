@@ -44,22 +44,18 @@ sudo /usr/bin/python3 -I -B proxy-manager/scripts/render-deployment.py \
   --hostname "$HOSTNAME_PUBLIC" --output "$PRIVATE/rendered"
 ```
 
-Use a fresh target; the provisioner refuses existing output. Check that all three target files are absent before installation. If any exist, stop and handle migration or rotation separately.
+Use a fresh target; the provisioner refuses existing output. Check that both target files are absent before installation. If any exist, stop and handle migration or rotation separately.
 
 ```bash
 sudo test ! -e /etc/proxy-manager/admin.json
-sudo test ! -e /etc/proxy-manager/session.key
 sudo test ! -e /etc/proxy-manager/proxy-manager.env
 sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/admin.json" /etc/proxy-manager/admin.json
-sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/session.key" /etc/proxy-manager/session.key
 sudo install -o root -g web-admin -m 0640 "$PRIVATE/rendered/proxy-manager.env" /etc/proxy-manager/proxy-manager.env
 sudo -u web-admin test -r /etc/proxy-manager/admin.json
-sudo -u web-admin test -r /etc/proxy-manager/session.key
 sudo -u web-admin test ! -w /etc/proxy-manager/admin.json
-sudo -u web-admin test ! -w /etc/proxy-manager/session.key
 ```
 
-Do not print authentication file contents. Keep the generated directory private until deployment is verified; then securely manage or remove the staging copies according to local policy. Session signing material must not be shared between installations.
+Do not print authentication file contents. Keep the generated directory private until deployment is verified; then securely manage or remove the staging copies according to local policy. The current release does not generate or use a session signing key.
 
 ## 3. Runtime, logs and systemd
 
@@ -69,9 +65,11 @@ Install the runtime and persistent state directory definitions before activating
 sudo install -m 0644 -o root -g root proxy-manager/tmpfiles.d/proxy-manager.conf /etc/tmpfiles.d/proxy-manager.conf
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/proxy-manager.conf
 sudo cp -r "$PRIVATE/rendered/systemd/." /etc/systemd/system/
-sudo stat -c '%a %U:%G %n' /run/proxy-manager /var/lib/proxy-ufdb-admin
-# Expected: 750 root:web-admin (runtime), 700 root:web-admin (state).
+sudo stat -c '%a %U:%G %n' /run/proxy-manager /var/lib/proxy-ufdb-admin /var/lib/proxy-manager/auth-state
+# Expected: 750 root:web-admin (runtime), 700 root:web-admin (admin state), 700 web-admin:web-admin (auth-state).
 sudo test -d /var/lib/proxy-ufdb-admin
+sudo -u web-admin test -w /var/lib/proxy-manager/auth-state
+sudo -u web-admin test ! -w /var/lib/proxy-manager
 ```
 
 The Squid access log is read by the monitoring backend. Preserve its configured log format. Grant only required read access; verify the ACL survives rotation. Do not add web-admin to privileged groups. The reference log directory is traversable and the ufdbGuard helper obtains log access via the `ufdb` supplementary group.
@@ -130,3 +128,9 @@ The generic example uses no directory user-list scripts. The ufdbGuard validatio
 ## Configuration rollback
 
 A successful configuration save preserves one previous version per service in a root-owned 0700 state directory. The rollback operation validates the current and previous SHA-256 hashes and the restored configuration. Restoring consumes the backup and writes the file without reloading the daemon. Review the restored file and use **Apply current file** to request a separate reload. Direct edits outside the panel may invalidate the available backup. This is not a substitute for independent system backups.
+
+## Authentication migration and audit
+
+The fresh-install procedure above is not an in-place upgrade. Existing v1.0.0 installations must retain their root-owned `admin.json` and use a separately reviewed migration with backups and a maintenance window. All old signed sessions are rejected by the new session store. Rotate the legacy signing key before any possible downgrade to the old authentication implementation, so old cookies cannot become valid again. Do not copy session databases between installations. Do not delete administrative rollback or blacklist transaction state.
+
+The new backend stores opaque session digests in `/var/lib/proxy-manager/auth-state/sessions.sqlite3`. It logs structured request-level events through journald; view them with `sudo journalctl -u proxy-manager.service -o cat | grep PROXY_AUDIT`. The events do not prove daemon reload success and are not tamper-proof. Verify journal retention and permissions locally.

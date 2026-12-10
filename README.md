@@ -12,7 +12,8 @@ A self-hosted web proxy and domain filtering solution for Debian, with an integr
 - Source/compiled-table consistency checks and startup reload evidence.
 - Fail-closed filtering defaults with a documented recovery procedure.
 - Configuration validation and separate save/apply operations for service configuration.
-- Local administrator authentication using Argon2id and signed sessions.
+- Local administrator authentication using Argon2id and revocable server-side sessions.
+- Configuration rollback, HTTP hardening and structured administrative audit (v1.1.0 candidate).
 - Privilege-separated administrative helpers communicating through Unix sockets.
 - HTTPS management interface behind Nginx.
 
@@ -82,18 +83,18 @@ README.md
 
 ## Customization
 
-Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials, session signing key and filtering policies.
+Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials and filtering policies.
 
 The repository includes one fictional category, `Example_Blocklist`, with `example.com` as its only entry. Compiled tables must be generated locally. Production credentials, filtering data, logs and backups are not distribution artifacts.
 
 ## Deployment status and roadmap
 
-Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use.
+Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use. The v1.1.0 changes on the development branch require separate lab validation, including native filtering and browser tests.
 
 Configured categories, including `Example_Blocklist`, cannot be deleted through the panel. Removing an ACL selector alone does not remove the category declaration. Category declaration changes require an administrator-managed configuration change outside the panel; at least one category must remain for the current administrative validator. Do not delete configured files directly.
 
-- Complete category lifecycle management in the panel.
-- Single-level configuration rollback.
+- Automated regression tests and security checks.
+- Versioned delivery artifacts.
 - Automated deployment with Ansible.
 
 Ansible deployment is not yet implemented.

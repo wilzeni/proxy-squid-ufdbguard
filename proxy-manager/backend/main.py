@@ -1,7 +1,4 @@
-import time
-from collections import deque
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import (
@@ -11,13 +8,17 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from backend.services.auth import verify_credentials
+from backend.services.auth import authenticate
+from backend.services.audit import AdministrativeAudit
 from backend.services.metrics import get_system_metrics
 from backend.services.sessions import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE,
     create_session,
     verify_session,
+    reserve_login,
+    revoke_session,
+    SessionStoreError,
 )
 from backend.services.squid import (
     get_metrics as get_squid_metrics,
@@ -42,14 +43,11 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 # CONFIGURACOES DE SEGURANCA
 # ============================================================
 
-from backend.services.deployment import public_origin
+from backend.services.deployment import public_hostname, public_origin
 
+PUBLIC_HOSTNAME = public_hostname()
 ALLOWED_ORIGINS = {public_origin()}
 
-LOGIN_WINDOW = 60
-MAX_FAILED_LOGINS = 5
-
-failed_logins = deque()
 
 
 # ============================================================
@@ -57,13 +55,32 @@ failed_logins = deque()
 # ============================================================
 
 app = FastAPI(
-    title="proxy manager",
+    title="Proxy Manager",
     description="Administracao do Squid e ufdbGuard",
     version="0.3.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
 )
+
+
+@app.middleware("http")
+async def enforce_http_boundary(request: Request, call_next):
+    # Guard against alternate hosts and missing/foreign Origin on all mutations.
+    # The per-route session, Origin and payload checks remain in place.
+    if request.headers.get("host", "").lower() != PUBLIC_HOSTNAME:
+        response = JSONResponse({"detail": "Host nao autorizado"}, status_code=403)
+    elif request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("origin") not in ALLOWED_ORIGINS:
+        response = JSONResponse({"detail": "Origem nao autorizada"}, status_code=403)
+    else:
+        response = await call_next(request)
+    if not request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# Register outside the HTTP boundary to also audit rejected mutations.
+app.add_middleware(AdministrativeAudit)
 
 
 # ============================================================
@@ -147,41 +164,10 @@ def valid_post_origin(request: Request) -> bool:
     formularios de login ou logout.
     """
 
-    origin = request.headers.get("origin")
-
-    if not origin:
-        origin = request.headers.get("referer")
-
-    if not origin:
-        return False
-
-    try:
-        parsed = urlsplit(origin)
-
-        normalized = (
-            f"{parsed.scheme}://{parsed.netloc}"
-        )
-
-        return normalized in ALLOWED_ORIGINS
-
-    except ValueError:
-        return False
-
-
-def login_is_blocked() -> bool:
-    """
-    Limita tentativas incorretas de login.
-    """
-
-    now = time.monotonic()
-
-    while (
-        failed_logins
-        and now - failed_logins[0] > LOGIN_WINDOW
-    ):
-        failed_logins.popleft()
-
-    return len(failed_logins) >= MAX_FAILED_LOGINS
+    return (
+        request.headers.get("host", "").lower() == PUBLIC_HOSTNAME
+        and request.headers.get("origin") in ALLOWED_ORIGINS
+    )
 
 
 def no_cache(response):
@@ -268,31 +254,17 @@ def login(
             status_code=403,
         )
 
-    if login_is_blocked():
-        return JSONResponse(
-            {
-                "detail": (
-                    "Muitas tentativas. "
-                    "Tente novamente."
-                )
-            },
-            status_code=429,
-        )
-
-    if not verify_credentials(
-        username,
-        password,
-    ):
-        failed_logins.append(
-            time.monotonic()
-        )
-
-        return RedirectResponse(
-            url="/login?error=1",
-            status_code=303,
-        )
-
-    token = create_session(username)
+    try:
+        # request.client is derived by Uvicorn from the trusted loopback proxy.
+        # Deployment MUST overwrite X-Forwarded-For at Nginx and restrict forwarding trust.
+        if request.client is None or not reserve_login(request.client.host):
+            return no_cache(JSONResponse({'detail': 'Muitas tentativas. Tente novamente.'}, status_code=429, headers={'Retry-After': '60'}))
+        version = authenticate(username, password)
+        if version is None:
+            return no_cache(RedirectResponse(url='/login?error=1', status_code=303))
+        token = create_session(version, request.cookies.get(SESSION_COOKIE_NAME))
+    except (SessionStoreError, OSError, ValueError, KeyError, TypeError):
+        return no_cache(JSONResponse({'detail': 'Autenticacao temporariamente indisponivel.'}, status_code=503))
 
     response = RedirectResponse(
         url="/",
@@ -330,6 +302,11 @@ def logout(request: Request):
             status_code=403,
         )
 
+    try:
+        revoke_session(request.cookies.get(SESSION_COOKIE_NAME))
+    except SessionStoreError:
+        return no_cache(JSONResponse({'detail': 'Logout nao confirmado. Tente novamente.'}, status_code=503))
+
     response = RedirectResponse(
         url="/login",
         status_code=303,
@@ -339,6 +316,8 @@ def logout(request: Request):
         key=SESSION_COOKIE_NAME,
         path="/",
         samesite="strict",
+        secure=True,
+        httponly=True,
     )
 
     return no_cache(response)
@@ -535,3 +514,17 @@ def ufdbguard_config(request: Request):
     return no_cache(
         JSONResponse(config)
     )
+
+
+@app.get('/api/session/status')
+def session_status(request: Request):
+    valid = is_authenticated(request)
+    return no_cache(JSONResponse({'ok': valid}, status_code=200 if valid else 401))
+
+
+@app.post('/api/session/activity')
+def session_activity(request: Request):
+    if request.headers.get('origin') not in ALLOWED_ORIGINS or request.headers.get('host', '').lower() != PUBLIC_HOSTNAME:
+        return no_cache(JSONResponse({'detail': 'Origem nao autorizada'}, status_code=403))
+    valid = verify_session(request.cookies.get(SESSION_COOKIE_NAME), activity=True)
+    return no_cache(JSONResponse({'ok': valid}, status_code=200 if valid else 401))

@@ -86,22 +86,6 @@
 
     </main>
 
-    <script>
-        const params = new URLSearchParams(
-            window.location.search
-        );
-
-        if (params.has("error")) {
-            document.getElementById(
-                "login-error"
-            ).hidden = false;
-
-            history.replaceState(
-                null,
-                "",
-                window.location.pathname
-            );
-        }
-    </script>
+    <script src="/static/js/login.js?v=1"></script>
 </body>
 </html>

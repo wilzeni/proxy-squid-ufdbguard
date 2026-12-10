@@ -22,10 +22,10 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         p = Path(self.tmp.name)
-        (p/'key').write_text('f'*64)
+        state = p/'state'; state.mkdir(mode=0o700)
         (p/'creds').write_text(json.dumps({'username':'test','password_hash':'fixture'}))
-        self.enterContext(patch.multiple(sessions,SESSION_KEY_FILE=p/'key',CREDENTIALS_FILE=p/'creds'))
-        self.token = sessions.create_session('test')
+        self.enterContext(patch.multiple(sessions,STATE_DIR=state,CREDENTIALS_FILE=p/'creds'))
+        self.token = sessions.create_session(sessions.current_version())
         self.app=FastAPI(); self.app.include_router(rollback_routes.router)
         self.http=httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),base_url='https://proxy.example.test')
         self.addAsyncCleanup(self.http.aclose)
