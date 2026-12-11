@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import shutil
 import sys
 import tempfile
 import unittest
@@ -389,6 +390,131 @@ class JournalLifecycleTests(JournalFixture):
         self.assertEqual({p.name: p.read_bytes() for p in self.pending.iterdir()}, original)
         self.assert_pending()
         self.assert_old_pair()
+
+
+class JournalHardeningTests(JournalFixture):
+    def prepare(self):
+        # Each subtest starts from a fresh transaction, including on RED runs.
+        if self.pending.exists():
+            self.pending.chmod(0o700)
+            shutil.rmtree(self.pending)
+        for path, content, permissions in ((self.source, OLD_SOURCE, 0o640),
+                                            (self.binary, OLD_BINARY, 0o644)):
+            if path.exists():
+                path.chmod(0o600)
+            self.write(path, content, permissions)
+        self.begin()
+        self.replace_pair()
+
+    def actions(self):
+        return (('recover', self.recover),
+                ('clear', lambda: self.journal.clear_transaction(self.base)))
+
+    def assert_rejected_without_changes(self, action):
+        def snapshot(directory):
+            result = {}
+            for path in directory.iterdir():
+                info = path.stat()
+                result[path.name] = (path.read_bytes(), info.st_dev, info.st_ino,
+                                     stat.S_IMODE(info.st_mode), info.st_nlink,
+                                     info.st_uid, info.st_gid)
+            return result
+
+        before_pair = snapshot(self.category)
+        before_journal = snapshot(self.pending)
+        with self.assertRaises(ValueError):
+            action()
+        self.assertEqual(snapshot(self.category), before_pair)
+        self.assertEqual(snapshot(self.pending), before_journal)
+        self.assert_pending()
+
+    def check_metadata(self, field, values):
+        for value in values:
+            for name, action in self.actions():
+                with self.subTest(field=field, value=value, action=name):
+                    self.prepare()
+                    self.edit_metadata(**{field: value})
+                    self.assert_rejected_without_changes(action)
+
+    def test_invalid_source_mode_rejected_before_any_change(self):
+        self.check_metadata('source_mode', (True, -1, 0o1000, '644'))
+
+    def test_invalid_binary_mode_rejected_before_any_change(self):
+        self.check_metadata('binary_mode', (0o1000, True, -1, '644'))
+
+    def test_invalid_ids_rejected_before_any_change(self):
+        for field in ('source_uid', 'source_gid', 'binary_uid', 'binary_gid'):
+            self.check_metadata(field, (True, -1, 2**32 - 1, 2**32, '1000', None))
+
+    def test_nonstring_category_rejected_before_any_change(self):
+        self.check_metadata('name', (None, True, 123, []))
+
+    def test_hardlinks_rejected_in_recovery_and_clear(self):
+        alias = self.temp / 'alias'
+        for name in ('old-domains', 'old-domains.ufdb', 'metadata.json'):
+            for operation, action in self.actions():
+                with self.subTest(name=name, action=operation):
+                    self.prepare()
+                    os.link(self.pending / name, alias)
+                    try:
+                        self.assert_rejected_without_changes(action)
+                    finally:
+                        alias.unlink()
+
+    def test_insecure_pending_mode_rejected_in_recovery_and_clear(self):
+        for permissions in (0o755, 0o750, 0o770):
+            for name, action in self.actions():
+                with self.subTest(permissions=permissions, action=name):
+                    self.prepare()
+                    self.pending.chmod(permissions)
+                    self.assert_rejected_without_changes(action)
+
+    def test_wrong_pending_owner_rejected_in_recovery_and_clear(self):
+        for name, action in self.actions():
+            with self.subTest(action=name):
+                self.prepare()
+                pending_info = self.pending.stat()
+                real_fstat = os.fstat
+
+                def wrong_owner(fd):
+                    info = real_fstat(fd)
+                    if (info.st_dev, info.st_ino) == (pending_info.st_dev, pending_info.st_ino):
+                        fields = list(info)
+                        fields[4] = 1 if os.geteuid() == 0 else 0
+                        return os.stat_result(fields)
+                    return info
+
+                with patch.object(self.journal.os, 'fstat', side_effect=wrong_owner):
+                    self.assert_rejected_without_changes(action)
+
+    def test_clear_rejects_corrupted_backups_without_removing_evidence(self):
+        for name in ('old-domains', 'old-domains.ufdb'):
+            with self.subTest(name=name):
+                self.prepare()
+                (self.pending / name).write_bytes(b'corrupted')
+                self.assert_rejected_without_changes(lambda: self.journal.clear_transaction(self.base))
+
+    def test_clear_rejects_insecure_backup_modes(self):
+        for name in ('old-domains', 'old-domains.ufdb'):
+            with self.subTest(name=name):
+                self.prepare()
+                (self.pending / name).chmod(0o644)
+                self.assert_rejected_without_changes(lambda: self.journal.clear_transaction(self.base))
+
+    def test_recover_rejects_unexpected_journal_file(self):
+        self.prepare()
+        self.write(self.pending / 'unexpected', b'evidence', 0o600)
+        self.assert_rejected_without_changes(self.recover)
+
+    def test_begin_rejects_unrestorable_original_mode_without_pending(self):
+        self.source.chmod(0o1640)
+        self.assertEqual(mode(self.source), 0o1640)
+        with self.assertRaises(ValueError):
+            self.begin()
+        self.assertFalse(self.journal.pending_transaction(self.base))
+        self.assertEqual(self.source.read_bytes(), OLD_SOURCE)
+        self.assertEqual(self.binary.read_bytes(), OLD_BINARY)
+        self.assertEqual(mode(self.source), 0o1640)
 
 
 if __name__ == '__main__':

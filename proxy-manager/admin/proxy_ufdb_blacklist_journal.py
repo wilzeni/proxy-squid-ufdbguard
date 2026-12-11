@@ -30,6 +30,21 @@ def _checked_journal_base(base):
     return base
 
 
+def _open_pending(base):
+    """Open the pending directory without following links and verify its inode."""
+    fd = os.open(base / "pending", DIR_FLAGS)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            raise ValueError("Diretorio pending inseguro.")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _write_durable(dir_fd, name, data):
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=dir_fd)
@@ -41,26 +56,39 @@ def _write_durable(dir_fd, name, data):
 
 def _read_journal_file(dir_fd, name, limit):
     data, info = read_regular(dir_fd, name, limit)
-    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+    if (info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1):
         raise ValueError("Arquivo do journal com permissoes inesperadas.")
     return data
 
 
-def _read_metadata(dir_fd):
-    raw = _read_journal_file(dir_fd, "metadata.json", 4096)
-    obj = json.loads(raw)
+def _validate_file_metadata(obj, prefix):
+    # Linux uid_t/gid_t are unsigned 32-bit; all-ones is the chown sentinel.
+    for suffix in ("uid", "gid"):
+        value = obj[f"{prefix}_{suffix}"]
+        if type(value) is not int or not 0 <= value <= 0xFFFFFFFE:
+            raise ValueError("Proprietario ou grupo invalido no journal.")
+    mode = obj[f"{prefix}_mode"]
+    if type(mode) is not int or not 0 <= mode <= 0o777:
+        raise ValueError("Modo de arquivo invalido no journal.")
+
+
+def _validate_metadata(obj):
     if not isinstance(obj, dict) or set(obj) != {
         "name", "source_sha256", "binary_sha256", "source_uid", "source_gid",
         "source_mode", "binary_uid", "binary_gid", "binary_mode"
     }:
         raise ValueError("Metadados do journal invalidos.")
-    if not NAME.fullmatch(obj["name"]):
+    if not isinstance(obj["name"], str) or not NAME.fullmatch(obj["name"]):
         raise ValueError("Categoria invalida no journal.")
     if (
         not isinstance(obj["source_sha256"], str)
         or not SHA.fullmatch(obj["source_sha256"])
     ):
         raise ValueError("Hash de origem invalido no journal.")
+
+    _validate_file_metadata(obj, "source")
 
     binary_fields = (
         "binary_sha256",
@@ -82,13 +110,34 @@ def _read_metadata(dir_fd):
         ):
             raise ValueError("Hash da tabela invalido no journal.")
 
-        if any(
-            type(obj[key]) is not int or obj[key] < 0
-            for key in ("binary_uid", "binary_gid", "binary_mode")
-        ):
-            raise ValueError("Permissoes da tabela invalidas.")
+        _validate_file_metadata(obj, "binary")
 
     return obj
+
+
+def _read_metadata(dir_fd):
+    raw = _read_journal_file(dir_fd, "metadata.json", 4096)
+    return _validate_metadata(json.loads(raw))
+
+
+def _read_transaction(dir_fd):
+    """Validate the entire journal before restoring or removing any files."""
+    metadata = _read_metadata(dir_fd)
+    expected = {"metadata.json", "old-domains"}
+    if metadata["binary_sha256"] is not None:
+        expected.add("old-domains.ufdb")
+    if set(os.listdir(dir_fd)) != expected:
+        raise ValueError("Estrutura do journal inesperada.")
+
+    source = _read_journal_file(dir_fd, "old-domains", MAX_SOURCE)
+    binary = None
+    if metadata["binary_sha256"] is not None:
+        binary = _read_journal_file(dir_fd, "old-domains.ufdb", MAX_BINARY)
+    if digest(source) != metadata["source_sha256"]:
+        raise ValueError("Journal de origem corrompido.")
+    if binary is not None and digest(binary) != metadata["binary_sha256"]:
+        raise ValueError("Journal da tabela corrompido.")
+    return metadata, source, binary
 
 
 def pending_transaction(base):
@@ -134,29 +183,31 @@ def begin_transaction(
     finally:
         os.close(directory_fd)
 
+    meta = {
+        "name": name,
+        "source_sha256": digest(source),
+        "binary_sha256": (
+            digest(binary)
+            if binary is not None else None
+        ),
+        "source_uid": a.st_uid, "source_gid": a.st_gid,
+        "source_mode": stat.S_IMODE(a.st_mode),
+        "binary_uid": b.st_uid if b is not None else None,
+        "binary_gid": b.st_gid if b is not None else None,
+        "binary_mode": (
+            stat.S_IMODE(b.st_mode)
+            if b is not None else None
+        ),
+    }
+    _validate_metadata(meta)
+
     os.mkdir(base / "pending", 0o700)
     try:
-        dir_fd = os.open(base / "pending", DIR_FLAGS)
+        dir_fd = _open_pending(base)
         try:
             _write_durable(dir_fd, "old-domains", source)
             if binary is not None:
                 _write_durable(dir_fd, "old-domains.ufdb", binary)
-            meta = {
-                "name": name,
-                "source_sha256": digest(source),
-                "binary_sha256": (
-                    digest(binary)
-                    if binary is not None else None
-                ),
-                "source_uid": a.st_uid, "source_gid": a.st_gid,
-                "source_mode": stat.S_IMODE(a.st_mode),
-                "binary_uid": b.st_uid if b is not None else None,
-                "binary_gid": b.st_gid if b is not None else None,
-                "binary_mode": (
-                    stat.S_IMODE(b.st_mode)
-                    if b is not None else None
-                ),
-            }
             _write_durable(dir_fd, "metadata.json", json.dumps(meta, sort_keys=True).encode())
             os.fsync(dir_fd)
         finally:
@@ -180,47 +231,9 @@ def recover_transaction(base, allowed_blacklist_root):
     recovery before clearing journal.  Can be rerun if interrupted.
     """
     base = _checked_journal_base(base)
-    pending = base / "pending"
-    journal_fd = os.open(pending, DIR_FLAGS)
+    journal_fd = _open_pending(base)
     try:
-        metadata = _read_metadata(journal_fd)
-        source = _read_journal_file(journal_fd, "old-domains", MAX_SOURCE)
-        if metadata["binary_sha256"] is None:
-
-            binary = None
-
-            try:
-                os.stat(
-                    "old-domains.ufdb",
-                    dir_fd=journal_fd,
-                    follow_symlinks=False,
-                )
-            except FileNotFoundError:
-                pass
-            else:
-                raise ValueError(
-                    "Journal contem tabela inesperada."
-                )
-
-        else:
-            binary = _read_journal_file(
-                journal_fd,
-                "old-domains.ufdb",
-                MAX_BINARY,
-            )
-
-        if digest(source) != metadata["source_sha256"]:
-            raise ValueError(
-                "Journal de origem corrompido."
-            )
-
-        if (
-            binary is not None
-            and digest(binary) != metadata["binary_sha256"]
-        ):
-            raise ValueError(
-                "Journal da tabela corrompido."
-            )
+        metadata, source, binary = _read_transaction(journal_fd)
     finally:
         os.close(journal_fd)
 
@@ -304,22 +317,12 @@ def clear_transaction(base):
     """Only call after published version or restored version is verified active."""
     base = _checked_journal_base(base)
     pending = base / "pending"
-    dir_fd = os.open(pending, DIR_FLAGS)
+    dir_fd = _open_pending(base)
     try:
-        metadata = _read_metadata(dir_fd)
-
-        expected_files = {
-            "metadata.json",
-            "old-domains",
-        }
-
+        metadata, _, _ = _read_transaction(dir_fd)
+        expected_files = {"metadata.json", "old-domains"}
         if metadata["binary_sha256"] is not None:
             expected_files.add("old-domains.ufdb")
-
-        if set(os.listdir(dir_fd)) != expected_files:
-            raise ValueError(
-                "Estrutura do journal inesperada."
-            )
 
         # Preservar os metadados ate remover os dados.
         for name in ("old-domains", "old-domains.ufdb", "metadata.json"):
