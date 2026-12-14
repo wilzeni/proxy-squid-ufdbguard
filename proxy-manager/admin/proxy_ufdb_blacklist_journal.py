@@ -12,9 +12,10 @@ import re
 import stat
 from pathlib import Path
 
-from proxy_ufdb_blacklist_publish import digest, read_regular, stage, set_owner_mode, MAX_SOURCE, MAX_BINARY
+from proxy_ufdb_blacklist_publish import digest, read_regular, stage, set_owner_mode, MAX_SOURCE, MAX_BINARY, STAGING_PREFIX
 
 SHA = re.compile(r"^[a-f0-9]{64}$")
+STAGING_NAME = re.compile(r"\.proxy-bl-[a-f0-9]{32}")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -30,9 +31,9 @@ def _checked_journal_base(base):
     return base
 
 
-def _open_pending(base):
-    """Open the pending directory without following links and verify its inode."""
-    fd = os.open(base / "pending", DIR_FLAGS)
+def _open_pending(base, name="pending"):
+    """Open a journal directory without following links and verify its inode."""
+    fd = os.open(base / name, DIR_FLAGS)
     try:
         info = os.fstat(fd)
         if (not stat.S_ISDIR(info.st_mode)
@@ -140,9 +141,32 @@ def _read_transaction(dir_fd):
     return metadata, source, binary
 
 
+def _present(path):
+    # Do not suppress inaccessible state or dangling symlinks.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _sync_base(base):
+    fd = os.open(base, DIR_FLAGS)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def pending_transaction(base):
     base = _checked_journal_base(base)
-    return (base / "pending").exists() or (base / "pending").is_symlink()
+    if _present(base / "pending") or _present(base / "clearing"):
+        return True
+    # A previous finalization/archive may have removed its blocking name
+    # before a failed fsync. Do not authorize new writes until the current
+    # namespace is successfully synchronized. Errors propagate fail-closed.
+    _sync_base(base)
+    return False
 
 
 def begin_transaction(
@@ -180,6 +204,8 @@ def begin_transaction(
             binary, b = None, None
         if digest(source) != expected_sha256:
             raise ValueError("Conflito: domains mudou no servidor.")
+        if any(entry.startswith(STAGING_PREFIX) for entry in os.listdir(directory_fd)):
+            raise ValueError("Residuos de publicacao exigem inspecao antes do journal.")
     finally:
         os.close(directory_fd)
 
@@ -224,6 +250,60 @@ def begin_transaction(
     return {"ok": True, "journal_created": True, "category": name}
 
 
+def _staging_snapshot(directory_fd, metadata):
+    """Only reserved staging names in the journal's category are eligible.
+
+    The exclusive administrative lock is required. The directory remains
+    writable by ufdb, so this is not a proof of provenance against a hostile
+    process with that identity. Reject unsafe candidates, never follow links.
+    """
+    directory_info = os.fstat(directory_fd)
+    owners = {(os.geteuid(), os.getegid()),
+              (os.geteuid(), directory_info.st_gid)}
+    modes = {0o600, 0o644}
+    for prefix in ("source", "binary"):
+        if metadata[f"{prefix}_uid"] is not None:
+            owners.add((metadata[f"{prefix}_uid"], metadata[f"{prefix}_gid"]))
+            modes.add(metadata[f"{prefix}_mode"])
+    names = sorted(name for name in os.listdir(directory_fd)
+                   if name.startswith(STAGING_PREFIX))
+    if len(names) > 64:
+        raise ValueError("Quantidade de residuos de publicacao inesperada.")
+    result = {}
+    for name in names:
+        if not STAGING_NAME.fullmatch(name):
+            raise ValueError("Nome de residuo de publicacao invalido.")
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (info.st_uid, info.st_gid) not in owners
+                or stat.S_IMODE(info.st_mode) not in modes
+                or info.st_size > MAX_BINARY):
+            raise ValueError("Residuo de publicacao inseguro.")
+        result[name] = _staging_identity(info)
+    return result
+
+
+def _staging_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _remove_recovered_staging(directory_fd, metadata, expected):
+    # Revalidate the complete set before any deletion. Unrelated names are
+    # untouched. Never recursively remove a directory or follow a symlink.
+    if _staging_snapshot(directory_fd, metadata) != expected:
+        raise ValueError("Residuos mudaram durante recuperacao.")
+    for name, identity in expected.items():
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if _staging_identity(info) != identity:
+            raise ValueError("Identidade de residuo alterada.")
+        os.unlink(name, dir_fd=directory_fd)
+    if expected:
+        os.fsync(directory_fd)
+    if _staging_snapshot(directory_fd, metadata):
+        raise ValueError("Residuos remanescentes; journal preservado.")
+
+
 def recover_transaction(base, allowed_blacklist_root):
     """Restore the prior pair from an existing transaction journal.
 
@@ -231,6 +311,8 @@ def recover_transaction(base, allowed_blacklist_root):
     recovery before clearing journal.  Can be rerun if interrupted.
     """
     base = _checked_journal_base(base)
+    if _present(base / "clearing"):
+        raise ValueError("Finalizacao pendente; conclua a limpeza, nao restaure o backup.")
     journal_fd = _open_pending(base)
     try:
         metadata, source, binary = _read_transaction(journal_fd)
@@ -242,6 +324,7 @@ def recover_transaction(base, allowed_blacklist_root):
     try:
         directory_fd = os.open(metadata["name"], DIR_FLAGS, dir_fd=root_fd)
         try:
+            staged_before = _staging_snapshot(directory_fd, metadata)
             for destination, content, prefix in (
                 ("domains", source, "source"),
                 ("domains.ufdb", binary, "binary"),
@@ -306,6 +389,7 @@ def recover_transaction(base, allowed_blacklist_root):
 
             if actual_source != source or actual_binary != binary:
                 raise RuntimeError("Restauracao nao verificada; journal preservado.")
+            _remove_recovered_staging(directory_fd, metadata, staged_before)
         finally:
             os.close(directory_fd)
     finally:
@@ -313,27 +397,73 @@ def recover_transaction(base, allowed_blacklist_root):
     return {"ok": True, "restored": True, "category": metadata["name"], "reload_required": True}
 
 
-def clear_transaction(base):
-    """Only call after published version or restored version is verified active."""
-    base = _checked_journal_base(base)
-    pending = base / "pending"
-    dir_fd = _open_pending(base)
-    try:
-        metadata, _, _ = _read_transaction(dir_fd)
-        expected_files = {"metadata.json", "old-domains"}
-        if metadata["binary_sha256"] is not None:
-            expected_files.add("old-domains.ufdb")
+def _remaining_clear_files(dir_fd):
+    """Only a validated journal renamed to clearing may be partially removed."""
+    remaining = set(os.listdir(dir_fd))
+    if not remaining:
+        return ()
+    # Metadata is always removed last. The remainder must be a suffix of
+    # the original deletion sequence, with every retained hash validated.
+    metadata = _read_metadata(dir_fd)
+    order = ["old-domains"]
+    if metadata["binary_sha256"] is not None:
+        order.append("old-domains.ufdb")
+    order.append("metadata.json")
+    for i in range(len(order)):
+        if set(order[i:]) == remaining:
+            break
+    else:
+        raise ValueError("Estrutura da finalizacao inesperada.")
+    for filename, prefix, limit in (
+        ("old-domains", "source", MAX_SOURCE),
+        ("old-domains.ufdb", "binary", MAX_BINARY),
+    ):
+        if filename in remaining:
+            if digest(_read_journal_file(dir_fd, filename, limit)) != metadata[f"{prefix}_sha256"]:
+                raise ValueError("Backup remanescente da finalizacao corrompido.")
+    return order[i:]
 
-        # Preservar os metadados ate remover os dados.
-        for name in ("old-domains", "old-domains.ufdb", "metadata.json"):
-            if name in expected_files:
-                os.unlink(name, dir_fd=dir_fd)
+
+def clear_transaction(base):
+    """Finalize only after the published/restored version is verified active.
+
+    The caller must hold the administrative flock. A durable namespace
+    transition distinguishes a committed update from a recoverable one.
+    Retrying cleanup never restores the old pair. An incomplete pending
+    journal is still rejected; only clearing can be resumed.
+    """
+    base = _checked_journal_base(base)
+    pending, clearing = base / "pending", base / "clearing"
+    has_pending, has_clearing = _present(pending), _present(clearing)
+    if has_pending and has_clearing:
+        raise ValueError("Estados de journal conflitantes.")
+    if not has_pending and not has_clearing:
+        # Idempotent retry after rmdir succeeded but the final fsync failed.
+        _sync_base(base)
+        return
+    if has_pending:
+        dir_fd = _open_pending(base)
+        try:
+            _read_transaction(dir_fd)
+            # The root-owned base and external exclusive lock are mandatory.
+            # Never overwrite an existing finalization directory.
+            if _present(clearing):
+                raise ValueError("Finalizacao ja existente.")
+            os.rename(pending, clearing)
+        finally:
+            os.close(dir_fd)
+    dir_fd = _open_pending(base, "clearing")
+    try:
+        remaining = _remaining_clear_files(dir_fd)
+        # Persist the transition before deleting any backup bytes.
+        _sync_base(base)
+        # On a retry, synchronize earlier removals before progressing.
         os.fsync(dir_fd)
+        for name in remaining:
+            os.unlink(name, dir_fd=dir_fd)
+            # Persist each removal before advancing to the next one.
+            os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
-    os.rmdir(pending)
-    parent_fd = os.open(base, DIR_FLAGS)
-    try:
-        os.fsync(parent_fd)
-    finally:
-        os.close(parent_fd)
+    os.rmdir(clearing)
+    _sync_base(base)
