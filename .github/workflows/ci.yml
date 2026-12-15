@@ -104,3 +104,81 @@ jobs:
               failed |= not passed
           sys.exit(1 if failed else 0)
           PYTHON
+
+  debian12:
+    name: Debian 12 target compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run regression in a disposable Debian 12 container
+        shell: bash
+        run: |
+          set -euo pipefail
+          SNAPSHOT=$(mktemp -d "$RUNNER_TEMP/proxy-debian12.XXXXXXXX")
+          trap 'rm -rf -- "$SNAPSHOT"' EXIT
+          git archive HEAD | tar -xf - -C "$SNAPSHOT"
+          docker run --rm --init -i \
+            --mount "type=bind,src=$SNAPSHOT,dst=/source,readonly" \
+            debian:12-slim /bin/bash -s <<'CONTAINER'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          # Do not start packaged daemons during installation.
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod 0755 /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates python3 python3-venv nodejs nginx openssl acl
+          . /etc/os-release
+          test "$ID" = debian && test "$VERSION_ID" = 12
+          python3 --version
+          node --version
+          nginx -v
+          openssl version
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 11)'
+          node -e 'if (process.versions.node.split(".")[0] !== "18") process.exit(1)'
+
+          # Root fixtures use a separate root-owned copy, never the user tree.
+          mkdir -p /work/root-source /work/user-source
+          cp -a /source/. /work/root-source/
+          chown -R root:root /work/root-source
+          cd /work/root-source
+          timeout 180s python3 -m unittest discover -s tests/privileged -q 2>&1 | tee /tmp/proxy-privileged.log
+          grep -Fxq OK /tmp/proxy-privileged.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-privileged.log)
+          test "$count" -ge 89
+          echo "PASS Debian 12 privileged: $count"
+
+          useradd --create-home --shell /bin/bash ci-test
+          cp -a /source/. /work/user-source/
+          chown -R ci-test:ci-test /work/user-source
+          runuser -u ci-test -- /bin/bash -s <<'USER_TESTS'
+          set -euo pipefail
+          export PROXY_MANAGER_HOSTNAME=proxy.example.test
+          test "$(id -u)" -ne 0
+          cd /work/user-source
+          python3 scripts/check-source.py
+          timeout 180s python3 -m unittest discover -s tests -q 2>&1 | tee /tmp/proxy-unit.log
+          grep -Fxq OK /tmp/proxy-unit.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-unit.log)
+          test "$count" -ge 281
+          echo "PASS Debian 12 unit: $count"
+          node tests/test_rollback_frontend.cjs proxy-manager/frontend/js/app.js
+          node tests/test_admin_frontend.cjs proxy-manager/frontend/js/app.js proxy-manager/frontend/js/ufdb-blacklists.js
+          python3 -m venv "$HOME/proxy-test-venv"
+          PY="$HOME/proxy-test-venv/bin/python"
+          "$PY" -m pip install --disable-pip-version-check -r tests/requirements.txt
+          timeout 180s "$PY" -m unittest discover -s tests/integration -q 2>&1 | tee /tmp/proxy-api.log
+          grep -Fxq OK /tmp/proxy-api.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-api.log)
+          test "$count" -ge 40
+          echo "PASS Debian 12 API: $count"
+          timeout 90s python3 tests/http/test_nginx.py
+          echo 'PASS Debian 12 target compatibility'
+          USER_TESTS
+          CONTAINER
