@@ -1,0 +1,13 @@
+# Initial diagnostic baseline: no percentage gate until reviewed.
+[run]
+branch = True
+parallel = True
+relative_files = True
+concurrency = multiprocessing, thread
+source =
+    proxy-manager/admin
+    proxy-manager/backend
+
+[report]
+precision = 2
+show_missing = True

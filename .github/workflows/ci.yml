@@ -49,3 +49,33 @@ jobs:
           fi
       - name: Test isolated HTTPS reverse proxy
         run: python3 tests/http/test_nginx.py
+      - name: Measure consolidated Python coverage
+        env:
+          PROXY_MANAGER_HOSTNAME: proxy.example.test
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/proxy-ci-venv/bin/python"
+          "$PY" -m pip install --disable-pip-version-check --only-binary=:all: 'coverage==7.18.0'
+          "$PY" -m coverage --version
+          REPORT="$RUNNER_TEMP/proxy-coverage"
+          mkdir -m 700 "$REPORT"
+          export COVERAGE_FILE="$REPORT/.coverage"
+          export COVERAGE_RCFILE="$PWD/.coveragerc"
+
+          # Retain the independent, uninstrumented regression checks above.
+          timeout 180s "$PY" -m coverage run -m unittest discover -s tests -q 2>&1 | tee "$REPORT/unit.log"
+          grep -Fxq OK "$REPORT/unit.log"
+          sudo -- /usr/bin/env COVERAGE_FILE="$COVERAGE_FILE" COVERAGE_RCFILE="$COVERAGE_RCFILE" \
+            timeout 180s "$PY" -m coverage run -m unittest discover -s tests/privileged -q 2>&1 | tee "$REPORT/privileged.log"
+          grep -Fxq OK "$REPORT/privileged.log"
+          sudo -- chown "$(id -u):$(id -g)" "$COVERAGE_FILE".*
+          timeout 180s "$PY" -m coverage run -m unittest discover -s tests/integration -q 2>&1 | tee "$REPORT/integration.log"
+          grep -Fxq OK "$REPORT/integration.log"
+
+          "$PY" -m coverage combine --keep
+          mapfile -t SOURCES < <(find proxy-manager/admin proxy-manager/backend -type f -name '*.py' | sort)
+          test "${#SOURCES[@]}" -gt 0
+          printf 'Coverage source files: %s\n' "${#SOURCES[@]}"
+          "$PY" -m coverage report -m "${SOURCES[@]}"
+          "$PY" -m coverage json -o "$REPORT/coverage.json" "${SOURCES[@]}"
+          "$PY" -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["totals"], indent=2))' "$REPORT/coverage.json"
