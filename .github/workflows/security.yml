@@ -212,3 +212,93 @@ jobs:
           echo 'PASS: Python dependency audit gate'
           AUDIT_USER
           CONTAINER
+
+  sast:
+    name: Python static security analysis (Bandit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan application and administrative Python code
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-sast.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          test "$(id -u)" -ne 0
+          python3 -m venv "$WORK/venv"
+          PY="$WORK/venv/bin/python"
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          mkdir "$WORK/wheels"
+          "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple \
+            --dest "$WORK/wheels" 'bandit==1.9.4'
+          WHEEL="$WORK/wheels/bandit-1.9.4-py3-none-any.whl"
+          printf '%s  %s\n' \
+            f89ffa663767f5a0585ea075f01020207e966a9c0f2b9ef56a57c7963a3f6f8e \
+            "$WHEEL" | sha256sum -c
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple "$WHEEL"
+          "$PY" -m pip check
+          "$PY" -m bandit --version
+          printf '[bandit]\n' > "$WORK/bandit.ini"
+          scan() {
+            local report=$1
+            shift
+            "$PY" -m bandit --ini "$WORK/bandit.ini" --ignore-nosec \
+              --severity-level all --confidence-level all -f json -o "$report" "$@"
+          }
+          # Isolated AST fixtures are never executed or committed.
+          printf 'import subprocess\nsubprocess.run("echo fixture", shell=True)  # nosec\n' > "$WORK/positive.py"
+          printf 'print("fixture")\n' > "$WORK/negative.py"
+          rc=0
+          scan "$WORK/positive.json" "$WORK/positive.py" || rc=$?
+          test "$rc" = 1
+          scan "$WORK/negative.json" "$WORK/negative.py"
+          "$PY" - "$WORK" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+          work = Path(sys.argv[1])
+          positive = json.loads((work / 'positive.json').read_text())
+          negative = json.loads((work / 'negative.json').read_text())
+          assert not positive['errors'] and not negative['errors']
+          assert any(item['test_id'] == 'B602' for item in positive['results'])
+          assert not negative['results']
+          print('PASS: Bandit positive and negative controls')
+          PYTHON
+          # Enumerate committed Python files, including privileged helpers and deployment scripts.
+          git ls-files -z -- 'proxy-manager/*.py' 'scripts/*.py' > "$WORK/files"
+          mapfile -d '' -t SOURCES < "$WORK/files"
+          test "${#SOURCES[@]}" -ge 45
+          rc=0
+          scan "$WORK/report.json" "${SOURCES[@]}" || rc=$?
+          "$PY" - "$WORK" "$rc" <<'PYTHON'
+          import collections
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          work = Path(sys.argv[1])
+          rc = int(sys.argv[2])
+          report = json.loads((work / 'report.json').read_text())
+          expected = {os.fsdecode(p) for p in (work / 'files').read_bytes().split(b'\0') if p}
+          scanned = {os.path.normpath(p) for p in report['metrics'] if p != '_totals'}
+          if report['errors'] or scanned != expected:
+              print('FAIL: incomplete static analysis')
+              print('Expected:', len(expected), 'scanned:', len(scanned), 'errors:', len(report['errors']))
+              sys.exit(1)
+          findings = report['results']
+          counts = collections.Counter(x['issue_severity'] for x in findings)
+          print('Python files scanned:', len(scanned))
+          print('Findings by severity:', dict(sorted(counts.items())))
+          for item in findings:
+              print(json.dumps({k: item[k] for k in ('filename', 'line_number', 'test_id', 'issue_severity', 'issue_confidence')}, ensure_ascii=True))
+          if rc != 0 or findings:
+              sys.exit('FAIL: static security findings or scanner error; review required')
+          print('PASS: static security analysis gate')
+          PYTHON
