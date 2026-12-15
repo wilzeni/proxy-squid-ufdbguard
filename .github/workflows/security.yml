@@ -119,3 +119,85 @@ jobs:
           done
           test "$failed" = 0
           echo 'PASS: secret scanning gate'
+
+  dependencies:
+    name: Python dependency audit (Debian 12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit resolved Python environments
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-dependency-audit.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          # Only the dependency manifests are needed. No Git metadata or credentials.
+          mkdir -p "$WORK/proxy-manager" "$WORK/tests"
+          chmod 0755 "$WORK" "$WORK/proxy-manager" "$WORK/tests"
+          git show HEAD:proxy-manager/requirements.txt > "$WORK/proxy-manager/requirements.txt"
+          git show HEAD:tests/requirements.txt > "$WORK/tests/requirements.txt"
+          chmod 0644 "$WORK/proxy-manager/requirements.txt" "$WORK/tests/requirements.txt"
+          docker run --rm --init -i \
+            --mount "type=bind,src=$WORK,dst=/source,readonly" \
+            debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e /bin/bash -s <<'CONTAINER'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates python3 python3-venv
+          . /etc/os-release
+          test "$ID" = debian && test "$VERSION_ID" = 12
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 11)'
+          python3 --version
+          useradd --create-home --shell /bin/bash audit-user
+          runuser -u audit-user -- /bin/bash -s <<'AUDIT_USER'
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" -ne 0
+          cd "$HOME"
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          python3 -m venv scanner
+          PY="$HOME/scanner/bin/python"
+          mkdir wheels
+          "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple \
+            --dest wheels 'pip-audit==2.10.1'
+          printf '%s  %s\n' \
+            99ef3f600a317c1945f1e89e227ef26e1c2d618429b8bd3fa6f4f7c440c4611a \
+            wheels/pip_audit-2.10.1-py3-none-any.whl | sha256sum -c
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple \
+            wheels/pip_audit-2.10.1-py3-none-any.whl
+          "$PY" -m pip_audit --version
+
+          failed=0
+          for scope in production tests; do
+            if [ "$scope" = production ]; then
+              manifest=/source/proxy-manager/requirements.txt
+            else
+              manifest=/source/tests/requirements.txt
+            fi
+            python3 -m venv "$scope"
+            TARGET="$HOME/$scope/bin/python"
+            "$TARGET" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r "$manifest"
+            "$TARGET" -m pip check
+            echo "========== RESOLVED PACKAGES: $scope =========="
+            "$TARGET" -m pip list --format=freeze
+            SITE=$("$TARGET" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+            test -d "$SITE"
+            echo "========== DEPENDENCY AUDIT: $scope =========="
+            rc=0
+            "$PY" -m pip_audit --strict --path "$SITE" --vulnerability-service pypi \
+              --progress-spinner off --format columns || rc=$?
+            if [ "$rc" = 0 ]; then
+              echo "PASS: dependency audit ($scope)"
+            else
+              echo "FAIL: dependency audit ($scope, exit $rc)"
+              failed=1
+            fi
+          done
+          test "$failed" = 0
+          echo 'PASS: Python dependency audit gate'
+          AUDIT_USER
+          CONTAINER
