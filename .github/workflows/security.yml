@@ -1,0 +1,121 @@
+name: Security
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scanning (source and history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan repository with pinned Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse --is-shallow-repository)" = false
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-secrets.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          VERSION=8.30.1
+          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}" \
+            -o "$WORK/$ARCHIVE"
+          printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
+            "$WORK/$ARCHIVE" | sha256sum -c
+          tar -xzf "$WORK/$ARCHIVE" -C "$WORK" gitleaks
+          TOOL="$WORK/gitleaks"
+          test "$($TOOL version)" = "$VERSION"
+          printf '[extend]\nuseDefault = true\n' > "$WORK/config.toml"
+          : > "$WORK/.gitleaksignore"
+          echo "Gitleaks version: $VERSION"
+
+          # Do not print scanner logs or raw reports, even when the scanner fails.
+          scan() {
+            local label=$1
+            shift
+            "$TOOL" "$@" --config "$WORK/config.toml" \
+              --gitleaks-ignore-path "$WORK/.gitleaksignore" --ignore-gitleaks-allow \
+              --redact=100 --no-banner --no-color --exit-code 23 \
+              --report-format json --report-path "$WORK/$label.json" \
+              > "$WORK/$label.log" 2>&1
+          }
+          expect_detection() {
+            local label=$1 rc=0
+            shift
+            scan "$label" "$@" || rc=$?
+            test "$rc" = 23 || { echo "FAIL: scanner positive control ($label, exit $rc)"; exit 1; }
+            python3 - "$WORK/$label.json" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as f:
+              findings = json.load(f)
+          assert isinstance(findings, list) and any(x.get('RuleID') == 'github-pat' for x in findings)
+          PYTHON
+            echo "PASS: scanner positive control ($label)"
+          }
+
+          # Generated synthetic token, never committed to the project or logged.
+          mkdir "$WORK/fixture" "$WORK/source"
+          git -C "$WORK/fixture" init -q
+          python3 - "$WORK/fixture/sample.txt" <<'PYTHON'
+          import secrets, string, sys
+          from pathlib import Path
+          token = 'gh' + 'p_' + ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+          Path(sys.argv[1]).write_text('TOKEN=' + token + '\n', encoding='utf-8')
+          PYTHON
+          git -C "$WORK/fixture" add sample.txt
+          git -C "$WORK/fixture" -c user.name=Fixture -c user.email=fixture@example.test \
+            -c commit.gpgsign=false commit -qm 'synthetic fixture'
+          expect_detection fixture-tree dir "$WORK/fixture/sample.txt"
+          git -C "$WORK/fixture" rm -q sample.txt
+          git -C "$WORK/fixture" -c user.name=Fixture -c user.email=fixture@example.test \
+            -c commit.gpgsign=false commit -qm 'remove synthetic fixture'
+          expect_detection fixture-history git --log-opts='--all --full-history -m HEAD' "$WORK/fixture"
+
+          # Scan committed files only, plus every fetched reachable ref and HEAD.
+          git archive HEAD | tar -xf - -C "$WORK/source"
+          git log --all --full-history -m HEAD --format=%H > "$WORK/history.txt"
+          test -s "$WORK/history.txt"
+          echo "Reachable history entries: $(wc -l < "$WORK/history.txt")"
+          failed=0
+          for label in tree history; do
+            rc=0
+            if [ "$label" = tree ]; then
+              scan "$label" dir "$WORK/source" || rc=$?
+            else
+              scan "$label" git --log-opts='--all --full-history -m HEAD' "$PWD" || rc=$?
+            fi
+            if [ "$rc" = 0 ]; then
+              echo "PASS: $label secret scan"
+            elif [ "$rc" = 23 ]; then
+              echo "FAIL: $label secret findings require review"
+              python3 - "$WORK/$label.json" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as f:
+              findings = json.load(f)
+          assert isinstance(findings, list) and findings
+          print('Findings:', len(findings))
+          for item in findings:
+              print(json.dumps({k: item.get(k) for k in ('RuleID', 'File', 'StartLine', 'Commit')}, ensure_ascii=True))
+          PYTHON
+              failed=1
+            else
+              echo "FAIL: $label scanner execution (exit $rc)"
+              failed=1
+            fi
+          done
+          test "$failed" = 0
+          echo 'PASS: secret scanning gate'
