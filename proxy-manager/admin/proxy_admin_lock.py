@@ -10,6 +10,21 @@ LOCK_TIMEOUT = 5.0
 POLL_INTERVAL = 0.05
 
 
+class LockBusyError(TimeoutError):
+    """Only raised when the administrative flock was not acquired."""
+
+
+def lock_busy_result():
+    return {
+        "ok": False, "lock_busy": True, "operation_started": False,
+        "status_uncertain": False, "recovery_required": False,
+        "retry_allowed": False, "saved": False, "created": False,
+        "deleted": False, "restored": False, "applied": False,
+        "reload_requested": False, "reload_executed": False,
+        "error": "Bloqueio administrativo ocupado; operacao nao iniciada.",
+    }
+
+
 def _directory_ok(info):
     return (stat.S_ISDIR(info.st_mode) and info.st_uid == 0
             and not info.st_mode & 0o022)
@@ -62,7 +77,7 @@ def acquire_admin_lock(path):
                     raise
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError("Bloqueio administrativo ocupado; operacao nao iniciada.") from exc
+                    raise LockBusyError("Bloqueio administrativo ocupado; operacao nao iniciada.") from exc
                 time.sleep(min(POLL_INTERVAL, remaining))
         verify()
         handle = os.fdopen(fd, "rb+")

@@ -166,7 +166,7 @@ class OperationConcurrencyTests(unittest.TestCase):
         with self.acquire():
             with patch.object(locks, 'LOCK_TIMEOUT', 0.2):
                 second = self.start(lambda: self.save(self.b, digest(self.a)))
-                self.result(second, error='TimeoutError')
+                self.result(second, error='LockBusyError')
         self.assertEqual(self.conf.read_bytes(), self.a)
         self.assertFalse(self.store.path.exists())
         self.assertTrue(self.save(self.b, digest(self.a))['saved'])

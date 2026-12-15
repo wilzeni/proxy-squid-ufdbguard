@@ -145,6 +145,8 @@ async def api_save_ufdb_config(request: Request):
             "administrativo do ufdbGuard. "
             "Verifique o arquivo antes de tentar novamente.",
             502,
+            status_uncertain=True,
+            retry_allowed=False,
         )
 
     return admin_result_response(result)
@@ -211,6 +213,8 @@ async def api_apply_ufdb_config(request: Request):
             "Verifique o estado do servico "
             "antes de tentar novamente.",
             502,
+            status_uncertain=True,
+            retry_allowed=False,
         )
 
     return admin_result_response(result)

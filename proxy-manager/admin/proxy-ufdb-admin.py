@@ -28,6 +28,7 @@ import tempfile
 
 from pathlib import Path
 from proxy_ufdb_save import save_ufdb_config, read_snapshot, exclusive_lock, ROLLBACK
+from proxy_admin_lock import LockBusyError, lock_busy_result
 from proxy_ufdb_policy import check_ufdb_edit_policy
 from proxy_ufdb_apply import apply_ufdb_config
 from proxy_ufdb_blacklist_update import update_existing_blacklist
@@ -492,6 +493,9 @@ def dispatch_blacklist_delete(payload):
 
         return result
 
+    except LockBusyError:
+        return lock_busy_result()
+
     except Exception:
 
         return rejection(
@@ -503,6 +507,13 @@ def dispatch_blacklist_delete(payload):
 
 
 def handle_client(connection):
+    try:
+        _handle_client(connection)
+    except LockBusyError:
+        send_response(connection, lock_busy_result())
+
+
+def _handle_client(connection):
     """
     Recebe uma requisicao e verifica o UID
     do processo que abriu a conexao.
@@ -879,6 +890,8 @@ def main():
                         {
                             "ok": False,
                             "error": "Erro interno.",
+                            "status_uncertain": True,
+                            "retry_allowed": False,
                         },
                     )
 

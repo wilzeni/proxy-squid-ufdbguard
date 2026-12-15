@@ -33,8 +33,10 @@ async def operation(request: Request, service: str, restore: bool):
     try:
         result = await run_in_threadpool(client, "rollback" if restore else "rollback_status", **kwargs)
     except (SquidAdminError, UfdbAdminError):
-        return sq_routes.error_response("Comunicacao nao confirmada. Verifique o arquivo antes de repetir.", 502)
-    if result.get("ok") is not True:
+        return sq_routes.error_response("Comunicacao nao confirmada. Verifique o arquivo antes de repetir.", 502,
+                                        status_uncertain=True, retry_allowed=False)
+    if ("lock_busy" in result or result.get("ok") is not True
+            or result.get("status_uncertain") is True or result.get("recovery_required") is True):
         return sq_routes.admin_result_response(result)
     if restore:
         if (result.get("saved") is not True or result.get("restored") is not True

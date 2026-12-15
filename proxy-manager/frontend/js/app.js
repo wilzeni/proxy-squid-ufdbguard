@@ -908,6 +908,29 @@ squidConfigCancel.addEventListener("click", () => {
 // CLIENTE HTTP ADMINISTRATIVO
 // ============================================================
 
+// Only the exact negative contract proves this request never acquired the lock.
+function isConfirmedAdminBusy(status, data) {
+    const negative = ["ok", "operation_started", "status_uncertain", "recovery_required",
+        "retry_allowed", "saved", "created", "deleted", "restored", "applied",
+        "reload_requested", "reload_executed"];
+    return status === 503 && data !== null && typeof data === "object" &&
+        !Array.isArray(data) && Object.keys(data).length === negative.length + 2 &&
+        data.lock_busy === true && data.error === "Bloqueio administrativo ocupado; operacao nao iniciada." &&
+        negative.every(field => Object.hasOwn(data, field) && data[field] === false);
+}
+
+function assertAdminReply(status, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.ok !== "boolean") {
+        throw new Error("Resposta administrativa inválida. Verifique o servidor antes de repetir.");
+    }
+    if (Object.hasOwn(data, "lock_busy") && !isConfirmedAdminBusy(status, data)) {
+        throw new Error("Resultado administrativo inconsistente. Verifique o servidor antes de repetir.");
+    }
+    if (data.status_uncertain || data.recovery_required) {
+        throw new Error("Resultado não confirmado ou recuperação necessária. Verifique o servidor antes de repetir.");
+    }
+}
+
 async function postSquidAdmin(url, payload) {
     const response = await fetch(url, {
         method: "POST",
@@ -930,6 +953,8 @@ async function postSquidAdmin(url, payload) {
             `Resposta inválida do servidor (HTTP ${response.status}).`
         );
     }
+
+    assertAdminReply(response.status, result);
 
     if (
         !response.ok ||
@@ -1124,7 +1149,11 @@ squidConfigApply.addEventListener("click", async () => {
             error
         );
 
-        if (diskSaved || retryReload) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            squidConfigStatus.textContent = diskSaved || retryReload
+                ? "Bloqueio administrativo ocupado. Reload não iniciado nesta solicitação. Verifique o estado antes de tentar novamente."
+                : "Bloqueio administrativo ocupado. Gravação não iniciada. Rascunho preservado; confira a versão antes de repetir.";
+        } else if (diskSaved || retryReload) {
             squidConfigStatus.textContent =
                 "O arquivo foi gravado, mas o reload não foi confirmado: " +
                 `${error.message}. Verifique o Squid antes de repetir.`;
@@ -1141,8 +1170,8 @@ squidConfigApply.addEventListener("click", async () => {
 
         } else if (error.httpStatus === 503) {
             squidConfigStatus.textContent =
-                "Operação administrativa desabilitada (HTTP 503). " +
-                "Rascunho preservado.";
+                "Operação indisponível (HTTP 503). " +
+                "Rascunho preservado; verifique o estado antes de repetir.";
 
         } else {
             squidConfigStatus.textContent =
@@ -1705,6 +1734,8 @@ async function postUfdbConfigAdmin(endpoint, payload) {
         );
     }
 
+    assertAdminReply(response.status, result);
+
     if (!response.ok || result.ok !== true) {
         const message =
             result.validation?.errors?.[0] ||
@@ -1844,7 +1875,11 @@ ufdbConfigApply.addEventListener("click", async () => {
             error
         );
 
-        if (diskSaved || retryReload) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            ufdbConfigStatus.textContent = diskSaved || retryReload
+                ? "Bloqueio administrativo ocupado. Reload não iniciado nesta solicitação. Verifique o estado antes de tentar novamente."
+                : "Bloqueio administrativo ocupado. Gravação não iniciada. Rascunho preservado; confira a versão antes de repetir.";
+        } else if (diskSaved || retryReload) {
             ufdbConfigStatus.textContent =
                 "O arquivo foi gravado, mas o reload não foi " +
                 `confirmado: ${error.message} ` +
@@ -1960,7 +1995,11 @@ async function runConfigRollback(service) {
         else ufdbConfigPendingApplySha256 = loaded;
         status.textContent = "Arquivo anterior restaurado. Nenhum reload solicitado. Revise o conteúdo e clique em Aplicar arquivo atual.";
     } catch (error) {
-        if (submitted) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            status.textContent = "Bloqueio administrativo ocupado. " +
+                (submitted ? "Restauração não iniciada." : "Consulta não iniciada.") +
+                " Confira o estado antes de repetir.";
+        } else if (submitted) {
             // An HTTP failure can occur after the disk commit. Never retry automatically.
             await load();
             status.textContent = `Restauração não confirmada: ${error.message} Confira o arquivo e o serviço antes de repetir.`;

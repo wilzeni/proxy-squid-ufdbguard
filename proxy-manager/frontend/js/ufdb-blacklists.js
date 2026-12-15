@@ -754,8 +754,11 @@
             });
             const data = await response.json();
             const message = data?.error || data?.detail || "Resposta não confirmada.";
-            if (data?.status_uncertain || data?.recovery_required) throw new Error(message);
-            if (response.status === 200 && data?.ok === true && data.deleted === true &&
+            assertAdminReply(response.status, data);
+            if (isConfirmedAdminBusy(response.status, data)) {
+                releaseMarker();
+                showDeleteNotice("Bloqueio administrativo ocupado. Exclusão não iniciada. Atualize a consulta antes de repetir.");
+            } else if (response.status === 200 && data?.ok === true && data.deleted === true &&
                 data.category === name && data.configured === configured && data.applied === false &&
                 data.configuration_cleanup_required === configured &&
                 data.reload_executed === false && data.reload_required === false &&
@@ -1090,14 +1093,12 @@
                         ? data.detail
                         : "Operação não confirmada.";
 
-            if (
-                data.status_uncertain ||
-                data.recovery_required
-            ) {
-                throw new Error(message);
-            }
+            assertAdminReply(response.status, data);
 
-            if (
+            if (isConfirmedAdminBusy(response.status, data)) {
+                releaseMarker();
+                showPublicationNotice("Bloqueio administrativo ocupado. Atualização não iniciada. Edição preservada; confira a versão antes de repetir.");
+            } else if (
                 response.ok &&
                 data.ok === true &&
                 typeof data.sha256 === "string" &&
@@ -1442,10 +1443,11 @@
             }
             const message = typeof data.error === "string" ? data.error
                 : typeof data.detail === "string" ? data.detail : "Operação não confirmada.";
-            if (data.status_uncertain || data.recovery_required) {
-                throw new Error(message);
-            }
-            if (response.status === 201 && data.ok === true &&
+            assertAdminReply(response.status, data);
+            if (isConfirmedAdminBusy(response.status, data)) {
+                releaseMarker();
+                showCreateStatus("Bloqueio administrativo ocupado. Criação não iniciada. Dados preservados; confira a lista antes de repetir.");
+            } else if (response.status === 201 && data.ok === true &&
                 data.created === true && data.category === name &&
                 data.configured === false && data.applied === false &&
                 data.reload_executed === false && data.compiled === (content !== "") &&

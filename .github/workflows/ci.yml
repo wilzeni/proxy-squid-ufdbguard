@@ -28,6 +28,8 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Test rollback frontend state
         run: node tests/test_rollback_frontend.cjs proxy-manager/frontend/js/app.js
+      - name: Test administrative frontend contracts
+        run: node tests/test_admin_frontend.cjs proxy-manager/frontend/js/app.js proxy-manager/frontend/js/ufdb-blacklists.js
       - name: Test rollback with root-owned temporary fixtures
         run: sudo -- /usr/bin/python3 -m unittest discover -s tests/privileged -v
       - name: Install API test dependencies

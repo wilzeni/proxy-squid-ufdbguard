@@ -27,6 +27,7 @@ import tempfile
 
 from pathlib import Path
 from proxy_config_rollback import RollbackStore
+from proxy_admin_lock import LockBusyError, lock_busy_result
 
 
 # ============================================================
@@ -775,6 +776,9 @@ class AdminHandler(socketserver.StreamRequestHandler):
 
             self.send_response(response)
 
+        except LockBusyError:
+            self.send_response(lock_busy_result())
+
         except (
             ValueError,
             UnicodeError,
@@ -794,6 +798,8 @@ class AdminHandler(socketserver.StreamRequestHandler):
                 self.send_response({
                     "ok": False,
                     "error": "Erro interno do auxiliar.",
+                    "status_uncertain": True,
+                    "retry_allowed": False,
                 })
 
             except OSError:
