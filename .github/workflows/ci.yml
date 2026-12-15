@@ -79,3 +79,28 @@ jobs:
           "$PY" -m coverage report -m "${SOURCES[@]}"
           "$PY" -m coverage json -o "$REPORT/coverage.json" "${SOURCES[@]}"
           "$PY" -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["totals"], indent=2))' "$REPORT/coverage.json"
+
+          # Floors rounded down from the consolidated CI #17 baseline (60.56/63.35/52.93).
+          # Do not apply these thresholds to a single suite or to a partial local report.
+          "$PY" - "$REPORT/coverage.json" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if report["meta"]["branch_coverage"] is not True:
+              sys.exit("FAIL: branch coverage is required")
+          totals = report["totals"]
+          checks = (
+              ("combined", "percent_covered", 60.0),
+              ("statements", "percent_statements_covered", 63.0),
+              ("branches", "percent_branches_covered", 52.0),
+          )
+          failed = False
+          for label, field, minimum in checks:
+              actual = totals[field]
+              passed = isinstance(actual, (int, float)) and not isinstance(actual, bool) and minimum <= actual <= 100
+              print(f"{'PASS' if passed else 'FAIL'} coverage {label}: {actual}% (minimum {minimum:.2f}%)")
+              failed |= not passed
+          sys.exit(1 if failed else 0)
+          PYTHON
