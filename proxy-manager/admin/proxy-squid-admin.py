@@ -41,7 +41,7 @@ SQUID_BINARY = "/usr/sbin/squid"
 SQUID_CONF = Path("/etc/squid/squid.conf")
 
 TEMP_ROOT = Path("/run/proxy-squid-admin")
-LOCK_FILE = TEMP_ROOT / "save.lock"
+LOCK_FILE = Path("/var/lib/proxy-squid-admin/save.lock")
 ROLLBACK = RollbackStore("/var/lib/proxy-squid-admin")
 
 MAX_CONFIG_SIZE = 256 * 1024
@@ -173,24 +173,9 @@ def validate_content_type(content):
 
 
 def acquire_lock():
-    """
-    Abre o arquivo de bloqueio usado por save e apply.
-    """
-
-    fd = os.open(
-        LOCK_FILE,
-        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-        0o600,
-    )
-
-    lock = os.fdopen(fd, "rb+")
-
-    fcntl.flock(
-        lock.fileno(),
-        fcntl.LOCK_EX,
-    )
-
-    return lock
+    """Acquire the common Squid administrative lock."""
+    from proxy_admin_lock import acquire_admin_lock
+    return acquire_admin_lock(LOCK_FILE)
 
 
 # ============================================================

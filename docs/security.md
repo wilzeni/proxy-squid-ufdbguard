@@ -6,6 +6,8 @@ Run the web service as the dedicated web-admin account. Administrative helpers e
 
 Application source files, the Python environment and administrative helper modules must not be writable by the web service account. Install executable administrative modules under root-owned directories.
 
+The administrative locks are separate root-owned, single-link 0600 files under `/var/lib/proxy-squid-admin/save.lock` and `/var/lib/proxy-ufdb-admin/save.lock`. Keeping them in persistent state directories avoids a new lock inode when systemd recreates a runtime directory. Never unlink the lock files or replace their directories while an operation may be running. Acquisition waits at most approximately five seconds; a timeout does not cancel the holder. For upgrades from versions using `/run`, stop admission of administrative requests, drain all helpers and external recovery commands, then upgrade all cooperating modules together before resuming requests. Never mix the old and new lock paths during live operations.
+
 ## Administrative authentication
 
 Generate unique administrative credentials for each installation with `proxy-manager/scripts/provision-auth.py`. Never deploy a default password or reuse authentication state from another installation.

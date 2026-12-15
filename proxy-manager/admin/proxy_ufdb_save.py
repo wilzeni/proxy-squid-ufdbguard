@@ -33,7 +33,7 @@ CONFIG_PATH = Path(
 )
 
 LOCK_PATH = Path(
-    "/run/proxy-ufdb-admin/save.lock"
+    "/var/lib/proxy-ufdb-admin/save.lock"
 )
 
 ROLLBACK = RollbackStore("/var/lib/proxy-ufdb-admin")
@@ -141,44 +141,10 @@ def read_snapshot():
 
 @contextlib.contextmanager
 def exclusive_lock():
-    """
-    Impede duas gravacoes simultaneas realizadas
-    pelo auxiliar administrativo.
-    """
-
-    fd = os.open(
-        LOCK_PATH,
-        os.O_RDWR
-        | os.O_CREAT
-        | os.O_NOFOLLOW
-        | os.O_CLOEXEC,
-        0o600,
-    )
-
-    with os.fdopen(fd, "rb+") as lock:
-        info = os.fstat(lock.fileno())
-
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != 0
-        ):
-            raise ValueError(
-                "Arquivo de bloqueio inseguro."
-            )
-
-        fcntl.flock(
-            lock.fileno(),
-            fcntl.LOCK_EX,
-        )
-
-        try:
-            yield
-
-        finally:
-            fcntl.flock(
-                lock.fileno(),
-                fcntl.LOCK_UN,
-            )
+    """Acquire the common ufdbGuard administrative lock."""
+    from proxy_admin_lock import acquire_admin_lock
+    with acquire_admin_lock(LOCK_PATH):
+        yield
 
 
 # ============================================================
