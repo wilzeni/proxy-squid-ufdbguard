@@ -399,6 +399,9 @@ def recover_delete(operation_id, *, confirm=False):
                     "Diretorio de estado inseguro."
                 )
 
+            if exists_at(state_fd, "clearing"):
+                raise RuntimeError("Finalizacao de atualizacao pendente.")
+
             archives = [
                 outcome + "-" + operation_id
                 for outcome in ("deleted", "cancelled")

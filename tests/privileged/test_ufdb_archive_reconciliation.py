@@ -137,3 +137,14 @@ class ArchiveReconciliationTests(unittest.TestCase):
         self.assert_pending()
         self.assertEqual(self.recover()['outcome'], 'deleted')
         self.assert_archive('deleted')
+
+    def test_update_clearing_blocks_archive_reconciliation(self):
+        archive = self.archive_after_fault('direct')
+        clearing = self.state / 'clearing'
+        clearing.mkdir(mode=0o700)
+        self.worker.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, 'Finalizacao'):
+            self.recover()
+        self.worker.assert_not_called()
+        self.assertTrue(clearing.is_dir())
+        self.assertTrue(archive.is_dir())

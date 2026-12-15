@@ -24,12 +24,14 @@ sudo /opt/proxy-manager/venv/bin/python -m pip install -r proxy-manager/requirem
 sudo /opt/proxy-manager/venv/bin/python -m pip check
 ```
 
-Install all 19 administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
+Install all administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
 
 ```bash
 sudo install -o root -g root -m 0644 proxy-manager/admin/*.py /usr/local/sbin/
 sudo install -d -o root -g web-admin -m 0750 /etc/proxy-manager /var/lib/proxy-manager
 ```
+
+For the root-only transaction recovery command, see [administrative blacklist recovery](blacklist-recovery.md). Do not grant access to the web account.
 
 ## 2. Create credentials and render deployment files
 
