@@ -140,7 +140,9 @@ jobs:
           chmod 0755 "$WORK" "$WORK/proxy-manager" "$WORK/tests"
           git show HEAD:proxy-manager/requirements.txt > "$WORK/proxy-manager/requirements.txt"
           git show HEAD:tests/requirements.txt > "$WORK/tests/requirements.txt"
-          chmod 0644 "$WORK/proxy-manager/requirements.txt" "$WORK/tests/requirements.txt"
+          git show HEAD:proxy-manager/requirements-bootstrap.txt > "$WORK/proxy-manager/requirements-bootstrap.txt"
+          chmod 0644 "$WORK/proxy-manager/requirements.txt" "$WORK/tests/requirements.txt" \
+            "$WORK/proxy-manager/requirements-bootstrap.txt"
           docker run --rm --init -i \
             --mount "type=bind,src=$WORK,dst=/source,readonly" \
             debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e /bin/bash -s <<'CONTAINER'
@@ -159,8 +161,16 @@ jobs:
           test "$(id -u)" -ne 0
           cd "$HOME"
           export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          # Upgrade bundled packaging tools in every venv before resolving dependencies.
+          bootstrap() {
+            local target=$1
+            "$target" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+              --index-url https://pypi.org/simple -r /source/proxy-manager/requirements-bootstrap.txt
+            "$target" -m pip check
+          }
           python3 -m venv scanner
           PY="$HOME/scanner/bin/python"
+          bootstrap "$PY"
           mkdir wheels
           "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple \
             --dest wheels 'pip-audit==2.10.1'
@@ -180,6 +190,7 @@ jobs:
             fi
             python3 -m venv "$scope"
             TARGET="$HOME/$scope/bin/python"
+            bootstrap "$TARGET"
             "$TARGET" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r "$manifest"
             "$TARGET" -m pip check
             echo "========== RESOLVED PACKAGES: $scope =========="

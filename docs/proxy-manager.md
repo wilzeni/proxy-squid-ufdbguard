@@ -17,12 +17,18 @@ If this account already exists, verify that it has no unrelated privileges. Insp
 sudo install -d -o root -g root -m 0755 /opt/debian-squid-ufdbguard/proxy-manager /opt/proxy-manager
 sudo cp -r proxy-manager/backend proxy-manager/frontend /opt/debian-squid-ufdbguard/proxy-manager/
 sudo install -o root -g root -m 0644 proxy-manager/requirements.txt /opt/debian-squid-ufdbguard/proxy-manager/requirements.txt
+sudo install -o root -g root -m 0644 proxy-manager/requirements-bootstrap.txt /opt/debian-squid-ufdbguard/proxy-manager/requirements-bootstrap.txt
 sudo chown -R root:root /opt/debian-squid-ufdbguard/proxy-manager
 sudo chmod -R u=rwX,go=rX /opt/debian-squid-ufdbguard/proxy-manager
 sudo python3 -m venv /opt/proxy-manager/venv
-sudo /opt/proxy-manager/venv/bin/python -m pip install -r proxy-manager/requirements.txt
+sudo /opt/proxy-manager/venv/bin/python -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+  --index-url https://pypi.org/simple -r /opt/debian-squid-ufdbguard/proxy-manager/requirements-bootstrap.txt
+sudo /opt/proxy-manager/venv/bin/python -m pip install --only-binary=:all: \
+  --index-url https://pypi.org/simple -r /opt/debian-squid-ufdbguard/proxy-manager/requirements.txt
 sudo /opt/proxy-manager/venv/bin/python -m pip check
 ```
+
+The bootstrap manifest updates the packaging tools inside the new virtual environment only. Do not continue if hash verification or dependency installation fails. The runtime requirements are still version ranges; audit the resolved environment before enabling services. Do not change the system Python or apply this procedure to a running installation.
 
 Install all administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
 
