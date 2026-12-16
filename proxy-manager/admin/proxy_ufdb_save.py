@@ -94,6 +94,7 @@ def read_snapshot():
     fd = os.open(
         CONFIG_PATH,
         os.O_RDONLY
+        | os.O_NONBLOCK
         | os.O_NOFOLLOW
         | os.O_CLOEXEC,
     )
@@ -103,6 +104,7 @@ def read_snapshot():
 
         if (
             not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
             or before.st_uid != 0
             or before.st_gid != 0
             or stat.S_IMODE(before.st_mode) != 0o644
@@ -118,19 +120,20 @@ def read_snapshot():
         )
 
         after = os.fstat(file.fileno())
+        current = os.stat(CONFIG_PATH, follow_symlinks=False)
 
-    if (
-        len(content) > MAX_CONFIG_SIZE
-        or len(content) != after.st_size
-    ):
-        raise ValueError(
-            "Leitura incompleta ou arquivo muito grande."
-        )
+        if (
+            len(content) > MAX_CONFIG_SIZE
+            or len(content) != after.st_size
+        ):
+            raise ValueError(
+                "Leitura incompleta ou arquivo muito grande."
+            )
 
-    if not same_version(before, after):
-        raise ValueError(
-            "O arquivo mudou durante a leitura."
-        )
+        if not same_version(before, after) or not same_version(after, current):
+            raise ValueError(
+                "O arquivo mudou durante a leitura."
+            )
 
     return content, after
 

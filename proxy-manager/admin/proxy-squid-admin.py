@@ -111,14 +111,14 @@ def read_current_config():
 
     fd = os.open(
         SQUID_CONF,
-        os.O_RDONLY | os.O_NOFOLLOW,
+        os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
     )
 
     with os.fdopen(fd, "rb") as file:
 
         info = os.fstat(file.fileno())
 
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(
                 "O squid.conf nao e um arquivo regular."
             )
@@ -133,14 +133,20 @@ def read_current_config():
                 "Permissoes inesperadas do squid.conf."
             )
 
+        if info.st_size > MAX_CONFIG_SIZE:
+            raise ValueError("O squid.conf excede o limite permitido.")
+
         content = file.read(MAX_CONFIG_SIZE + 1)
+        after = os.fstat(file.fileno())
+        current = os.stat(SQUID_CONF, follow_symlinks=False)
 
-    if len(content) > MAX_CONFIG_SIZE:
-        raise ValueError(
-            "O squid.conf excede o limite permitido."
-        )
+        if len(content) > MAX_CONFIG_SIZE or len(content) != after.st_size:
+            raise ValueError("Leitura incompleta ou arquivo muito grande.")
 
-    return content, info
+        if not same_file_version(info, after) or not same_file_version(after, current):
+            raise ValueError("O squid.conf mudou durante a leitura.")
+
+    return content, after
 
 
 def validate_content_type(content):

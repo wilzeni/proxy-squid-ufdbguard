@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "proxy-manager/admin/proxy-squid-admin.py",
-      "blob": "872195b44207589592a03dc95fad594f0a30253d",
+      "blob": "4c890eafd3a8ce1170a4d0a0ca946626b0130626",
       "findings": [
         {
           "line_number": 25,
@@ -14,7 +14,7 @@
           "reason": "Native Squid parser and fixed systemctl commands; review each call separately."
         },
         {
-          "line_number": 274,
+          "line_number": 280,
           "test_id": "B103",
           "issue_severity": "MEDIUM",
           "issue_confidence": "HIGH",
@@ -22,7 +22,7 @@
           "reason": "Root-owned temporary directory under service RuntimeDirectory; web-admin group needs traverse/read, not write. Verify group membership and PrivateTmp in E2E."
         },
         {
-          "line_number": 291,
+          "line_number": 297,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -30,7 +30,7 @@
           "reason": "Absolute Squid binary with fixed parse flags and generated configuration path; child uses web-admin UID/GID, empty supplementary groups and timeout. Native parser risk remains."
         },
         {
-          "line_number": 603,
+          "line_number": 609,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -38,7 +38,7 @@
           "reason": "Absolute systemctl with literal reload squid.service; administrative apply checks expected hash and validation before reload."
         },
         {
-          "line_number": 638,
+          "line_number": 644,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
