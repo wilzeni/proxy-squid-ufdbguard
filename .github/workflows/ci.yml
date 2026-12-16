@@ -34,8 +34,15 @@ jobs:
         run: sudo -- /usr/bin/python3 -m unittest discover -s tests/privileged -v
       - name: Install API test dependencies
         run: |
+          set -euo pipefail
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
           python3 -m venv "$RUNNER_TEMP/proxy-ci-venv"
-          "$RUNNER_TEMP/proxy-ci-venv/bin/python" -m pip install -r tests/requirements.txt
+          PY="$RUNNER_TEMP/proxy-ci-venv/bin/python"
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r tests/requirements.txt
+          "$PY" -m pip check
+          "$PY" -m pip show pip setuptools | grep -E '^(Name|Version):'
       - name: Test authentication, sessions, audit and rollback API
         env:
           PROXY_MANAGER_HOSTNAME: proxy.example.test
@@ -172,7 +179,12 @@ jobs:
           node tests/test_admin_frontend.cjs proxy-manager/frontend/js/app.js proxy-manager/frontend/js/ufdb-blacklists.js
           python3 -m venv "$HOME/proxy-test-venv"
           PY="$HOME/proxy-test-venv/bin/python"
-          "$PY" -m pip install --disable-pip-version-check -r tests/requirements.txt
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r tests/requirements.txt
+          "$PY" -m pip check
+          "$PY" -m pip show pip setuptools | grep -E '^(Name|Version):'
           timeout 180s "$PY" -m unittest discover -s tests/integration -q 2>&1 | tee /tmp/proxy-api.log
           grep -Fxq OK /tmp/proxy-api.log
           count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-api.log)

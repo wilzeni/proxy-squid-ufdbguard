@@ -340,28 +340,6 @@
       ]
     },
     {
-      "path": "proxy-manager/backend/services/squid_validator.py",
-      "blob": "5a4355fe4d859a9add003d3686c825764f04af5e",
-      "findings": [
-        {
-          "line_number": 8,
-          "test_id": "B404",
-          "issue_severity": "LOW",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Native Squid parser invocation and timeout handling, reviewed separately."
-        },
-        {
-          "line_number": 70,
-          "test_id": "B603",
-          "issue_severity": "LOW",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Absolute squid binary fixed parse flags and generated private config file with bounded size and timeout. No shell; native parsing and invocation identity remain deployment concerns."
-        }
-      ]
-    },
-    {
       "path": "proxy-manager/backend/services/system.py",
       "blob": "b486891cab9926b46a8ff96c07a9a336519667e3",
       "findings": [
@@ -380,36 +358,6 @@
           "issue_confidence": "HIGH",
           "disposition": "controlled_risk",
           "reason": "Absolute systemctl is-active, service values supplied by fixed SERVICES mapping, timeout. Do not expose arbitrary service names to HTTP callers."
-        }
-      ]
-    },
-    {
-      "path": "proxy-manager/backend/services/ufdb_validation_runner.py",
-      "blob": "a9bb0119c28d27d09ceec6bc05abcc6eac54c199",
-      "findings": [
-        {
-          "line_number": 14,
-          "test_id": "B404",
-          "issue_severity": "LOW",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Native ufdbGuard validator with reduced identity, reviewed separately."
-        },
-        {
-          "line_number": 95,
-          "test_id": "B103",
-          "issue_severity": "MEDIUM",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Root-owned temporary directory allows ufdb group traverse/read only; config mode 0640. Dedicated group and actual deployment identity must be checked."
-        },
-        {
-          "line_number": 114,
-          "test_id": "B603",
-          "issue_severity": "LOW",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Absolute ufdbguardd with fixed verify flags and generated config path, ufdb UID/GID with no extra groups, explicit environment and timeout. Native parser risk remains."
         }
       ]
     },
