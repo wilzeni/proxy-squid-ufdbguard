@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pwd
 import signal
+import stat
 import sys
 from types import SimpleNamespace
 import unittest
@@ -29,7 +30,8 @@ class CompileReaderTests(unittest.TestCase):
     def setUp(self):
         # Keep all real I/O in a caller-owned temporary directory. Simulate only
         # the root chown and native compiler, never run the real ufdbGenTable.
-        self.enterContext(patch.object(self.mod.os, 'chown'))
+        self.chown = self.enterContext(patch.object(self.mod.os, 'chown'))
+        self.fchown = self.enterContext(patch.object(self.mod.os, 'fchown'))
         self.enterContext(patch.object(self.mod, 'UID', os.getuid()))
         self.enterContext(patch.object(self.mod, 'GID', os.getgid()))
         self.enterContext(patch.dict(self.mod._read_compiled.__globals__,
@@ -47,6 +49,14 @@ class CompileReaderTests(unittest.TestCase):
             source = Path(args[args.index('-d') + 1])
             output = Path(args[args.index('-o') + 1])
             self.assertEqual(source.read_bytes(), b'example.test\n')
+            self.assertEqual(output.parent, source.parent / 'output')
+            self.assertEqual(stat.S_IMODE(source.parent.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(source.stat().st_mode), 0o640)
+            self.assertEqual(stat.S_IMODE(output.parent.stat().st_mode), 0o730)
+            self.chown.assert_any_call(source.parent, 0, os.getgid())
+            self.chown.assert_any_call(output.parent, 0, os.getgid())
+            self.fchown.assert_called_once()
+            self.assertEqual(self.fchown.call_args.args[1:], (0, os.getgid()))
             write_output(source, output)
             return SimpleNamespace(returncode=0, stdout='', stderr='')
 

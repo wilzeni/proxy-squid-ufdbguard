@@ -229,6 +229,32 @@ def read_domains(name):
     return data, after
 
 
+def _prepare_compile_paths(directory, encoded):
+    """Keep compiler input immutable to ufdb; allow writes only to output."""
+    root = Path(directory)
+    os.chown(root, 0, GID)
+    os.chmod(root, 0o750)
+
+    source = root / "domains"
+    output = root / "output"
+    output.mkdir(mode=0o700)
+    os.chown(output, 0, GID)
+    os.chmod(output, 0o730)
+
+    fd = os.open(
+        source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+    )
+    with os.fdopen(fd, "wb") as handle:
+        os.fchown(handle.fileno(), 0, GID)
+        os.fchmod(handle.fileno(), 0o640)
+        handle.write(encoded)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+    return source, output / "domains.ufdb"
+
+
 def _read_compiled(path):
     """Read the compiler output through one checked, nonblocking descriptor."""
     limit = LIMIT * 8
@@ -343,28 +369,7 @@ def preflight(name, content, expected_sha256):
             prefix="proxy-ufdb-preflight-"
         ) as temp:
 
-            os.chown(temp, 0, GID)
-            os.chmod(temp, 0o770)
-
-            source = Path(temp) / "domains"
-            compiled = Path(temp) / "domains.ufdb"
-
-            fd = os.open(
-                source,
-                os.O_WRONLY
-                | os.O_CREAT
-                | os.O_EXCL
-                | os.O_NOFOLLOW,
-                0o600,
-            )
-
-            with os.fdopen(fd, "wb") as handle:
-                os.fchmod(handle.fileno(), 0o644)
-                os.fchown(handle.fileno(), UID, GID)
-
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
+            source, compiled = _prepare_compile_paths(temp, encoded)
 
             try:
                 result = subprocess.run(

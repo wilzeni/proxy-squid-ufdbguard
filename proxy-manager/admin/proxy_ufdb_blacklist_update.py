@@ -15,7 +15,7 @@ from pathlib import Path
 from proxy_ufdb_save import exclusive_lock, read_snapshot, same_version
 from proxy_ufdb_blacklist_preflight import (
     NAME, SHA, LIMIT, ROOT, UID, GID, permitted_category, read_domains,
-    _read_compiled,
+    _prepare_compile_paths, _read_compiled,
 )
 from proxy_ufdb_blacklist_publish import (
     MAX_BINARY, digest, publish_pair, read_regular, version,
@@ -172,17 +172,7 @@ def _classify_compiler_output(output, table_name):
 def _compile_temp(name, encoded, *, timeout=COMPILE_TIMEOUT):
     """Gera tabela como ufdb fora do caminho de producao."""
     with tempfile.TemporaryDirectory(prefix='proxy-bl-build-') as directory:
-        os.chown(directory, 0, GID)
-        os.chmod(directory, 0o770)
-        source = Path(directory) / 'domains'
-        binary = Path(directory) / 'domains.ufdb'
-        fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        with os.fdopen(fd, 'wb') as out:
-            os.fchmod(out.fileno(), 0o644)
-            os.fchown(out.fileno(), UID, GID)
-            out.write(encoded)
-            out.flush()
-            os.fsync(out.fileno())
+        source, binary = _prepare_compile_paths(directory, encoded)
         result = subprocess.run(
             [GEN, '-F', '2.2', '-n', '-W', '-t', name, '-d', str(source), '-o', str(binary)],
             user=UID, group=GID, extra_groups=[], umask=0o022,

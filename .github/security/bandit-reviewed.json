@@ -197,7 +197,7 @@
     },
     {
       "path": "proxy-manager/admin/proxy_ufdb_blacklist_preflight.py",
-      "blob": "b3eed7a9e8f1e0e0234ca649de2af45ebd4d03bd",
+      "blob": "7ea8c60810dff3af477ea90ccdfd70888751fff0",
       "findings": [
         {
           "line_number": 14,
@@ -224,15 +224,23 @@
           "reason": "Absolute getfacl fixed options, -- delimiter and inherited checked directory fd; no user command, timeout and explicit environment."
         },
         {
-          "line_number": 347,
+          "line_number": 236,
           "test_id": "B103",
           "issue_severity": "MEDIUM",
           "issue_confidence": "HIGH",
           "disposition": "controlled_risk",
-          "reason": "Root-owned disposable compiler directory is group-writable for ufdb output only; checked compiled reader rejects nonregular files, hardlinks, wrong ownership/mode and changes. Dedicated group and isolation must be verified; not safe against hostile ufdb."
+          "reason": "Root-owned compilation parent permits ufdb group read/traverse only; source root:ufdb 0640, immutable to compiler. Both native variants passed with the helper capability set in LAB; systemd E2E still required."
         },
         {
-          "line_number": 370,
+          "line_number": 242,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned output subdirectory grants ufdb group write/traverse only; immutable parent prevents replacement of input or output directory. Checked reader verifies compiled file. Compiler output authenticity still depends on trusted ufdb identity."
+        },
+        {
+          "line_number": 375,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -243,7 +251,7 @@
     },
     {
       "path": "proxy-manager/admin/proxy_ufdb_blacklist_update.py",
-      "blob": "476c921ab1fdeced312cda60cc58e7f0e6091864",
+      "blob": "572ba8a4884e334d38fe85cf4a045b2f8c361dc2",
       "findings": [
         {
           "line_number": 11,
@@ -255,14 +263,6 @@
         },
         {
           "line_number": 176,
-          "test_id": "B103",
-          "issue_severity": "MEDIUM",
-          "issue_confidence": "HIGH",
-          "disposition": "controlled_risk",
-          "reason": "Root-owned disposable compilation directory is group-writable for ufdb output; shared checked reader verifies output identity, mode, size, hardlinks and stability. Dedicated group and isolation require E2E; hostile ufdb is outside the assumed boundary."
-        },
-        {
-          "line_number": 186,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -270,7 +270,7 @@
           "reason": "Absolute ufdbGenTable with bounded timeout, validated category by callers and generated paths; ufdb uid/gid and no extra groups; checked reader before returning bytes."
         },
         {
-          "line_number": 206,
+          "line_number": 196,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -278,7 +278,7 @@
           "reason": "Absolute systemctl is-active for fixed ufdbguard.service with timeout."
         },
         {
-          "line_number": 313,
+          "line_number": 303,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -286,7 +286,7 @@
           "reason": "Absolute systemctl show fixed ufdbguard.service MainPID with timeout."
         },
         {
-          "line_number": 337,
+          "line_number": 327,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
@@ -294,7 +294,7 @@
           "reason": "Absolute systemctl is-active fixed squid.service in reload health check, bounded timeout."
         },
         {
-          "line_number": 360,
+          "line_number": 350,
           "test_id": "B603",
           "issue_severity": "LOW",
           "issue_confidence": "HIGH",
