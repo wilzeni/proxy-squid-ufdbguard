@@ -2,6 +2,7 @@
 import ipaddress
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -58,7 +59,13 @@ def emit(event):
     try:
         LOG.info('PROXY_AUDIT %s', json.dumps(event, ensure_ascii=True, separators=(',', ':')))
     except Exception:
-        pass
+        # Best-effort alert independent of the failing logging handler.
+        # Never include the event or exception, which could expose private data.
+        try:
+            os.write(2, b"PROXY_AUDIT_EMIT_FAILED\n")
+        except OSError:
+            # Even a closed stderr must not change the administrative result.
+            return
 
 
 class AdministrativeAudit:
