@@ -15,6 +15,7 @@ from pathlib import Path
 from proxy_ufdb_save import exclusive_lock, read_snapshot, same_version
 from proxy_ufdb_blacklist_preflight import (
     NAME, SHA, LIMIT, ROOT, UID, GID, permitted_category, read_domains,
+    _read_compiled,
 )
 from proxy_ufdb_blacklist_publish import (
     MAX_BINARY, digest, publish_pair, read_regular, version,
@@ -190,13 +191,8 @@ def _compile_temp(name, encoded, *, timeout=COMPILE_TIMEOUT):
         )
         if result.returncode != 0:
             raise ValueError('ufdbGenTable rejeitou a compilacao.')
-        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            built, info = read_regular(dir_fd, 'domains.ufdb', MAX_BINARY)
-        finally:
-            os.close(dir_fd)
-        if not built or info.st_uid != UID or stat.S_IMODE(info.st_mode) != 0o644:
-            raise ValueError('Tabela gerada tem tamanho, dono ou permissao inesperados.')
+        # Use the same checked reader as preflight, before returning any bytes.
+        built = _read_compiled(binary)
         # Avisos do compilador nao sao silenciosamente considerados sucesso
         # de todas as entradas. Retornamos uma amostra para revisao.
         warnings = _classify_compiler_output(

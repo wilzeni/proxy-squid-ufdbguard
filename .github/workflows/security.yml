@@ -275,30 +275,16 @@ jobs:
           git ls-files -z -- 'proxy-manager/*.py' 'scripts/*.py' > "$WORK/files"
           mapfile -d '' -t SOURCES < "$WORK/files"
           test "${#SOURCES[@]}" -ge 45
+          # Bind reviews to the actual checked-out file contents and committed tree.
+          git diff --exit-code HEAD -- proxy-manager scripts .github/security
+          : > "$WORK/blobs"
+          for source in "${SOURCES[@]}"; do
+            test -f "$source"
+            test ! -L "$source"
+            blob=$(git hash-object -- "$source")
+            test "$blob" = "$(git rev-parse "HEAD:$source")"
+            printf '%s\0%s\0' "$source" "$blob" >> "$WORK/blobs"
+          done
           rc=0
           scan "$WORK/report.json" "${SOURCES[@]}" || rc=$?
-          "$PY" - "$WORK" "$rc" <<'PYTHON'
-          import collections
-          import json
-          import os
-          import sys
-          from pathlib import Path
-          work = Path(sys.argv[1])
-          rc = int(sys.argv[2])
-          report = json.loads((work / 'report.json').read_text())
-          expected = {os.fsdecode(p) for p in (work / 'files').read_bytes().split(b'\0') if p}
-          scanned = {os.path.normpath(p) for p in report['metrics'] if p != '_totals'}
-          if report['errors'] or scanned != expected:
-              print('FAIL: incomplete static analysis')
-              print('Expected:', len(expected), 'scanned:', len(scanned), 'errors:', len(report['errors']))
-              sys.exit(1)
-          findings = report['results']
-          counts = collections.Counter(x['issue_severity'] for x in findings)
-          print('Python files scanned:', len(scanned))
-          print('Findings by severity:', dict(sorted(counts.items())))
-          for item in findings:
-              print(json.dumps({k: item[k] for k in ('filename', 'line_number', 'test_id', 'issue_severity', 'issue_confidence')}, ensure_ascii=True))
-          if rc != 0 or findings:
-              sys.exit('FAIL: static security findings or scanner error; review required')
-          print('PASS: static security analysis gate')
-          PYTHON
+          "$PY" scripts/check-bandit.py "$WORK" .github/security/bandit-reviewed.json "$rc"

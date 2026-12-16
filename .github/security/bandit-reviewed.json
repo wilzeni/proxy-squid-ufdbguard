@@ -1,0 +1,439 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "proxy-manager/admin/proxy-squid-admin.py",
+      "blob": "872195b44207589592a03dc95fad594f0a30253d",
+      "findings": [
+        {
+          "line_number": 25,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native Squid parser and fixed systemctl commands; review each call separately."
+        },
+        {
+          "line_number": 274,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned temporary directory under service RuntimeDirectory; web-admin group needs traverse/read, not write. Verify group membership and PrivateTmp in E2E."
+        },
+        {
+          "line_number": 291,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute Squid binary with fixed parse flags and generated configuration path; child uses web-admin UID/GID, empty supplementary groups and timeout. Native parser risk remains."
+        },
+        {
+          "line_number": 603,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl with literal reload squid.service; administrative apply checks expected hash and validation before reload."
+        },
+        {
+          "line_number": 638,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl with fixed squid.service is-active query and timeout."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy-ufdb-admin.py",
+      "blob": "1cb60b5792a5090d24f65b6a75db8e82d53cac9c",
+      "findings": [
+        {
+          "line_number": 26,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native ufdbGuard configuration verification; child invocation reviewed separately."
+        },
+        {
+          "line_number": 311,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned temporary directory grants ufdb group traverse/read only; generated config mode 0640. Dedicated ufdb group and PrivateTmp require E2E verification."
+        },
+        {
+          "line_number": 335,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute ufdbguardd with fixed verify arguments, generated config path, reduced ufdb UID/GID, empty extra groups, explicit environment and timeout. Native parser risk remains."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy-ufdb-bootstrap.py",
+      "blob": "379092e3b6445d8575c8384be3059955c0b9ee69",
+      "findings": [
+        {
+          "line_number": 10,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Fixed Python client and systemctl startup evidence queries reviewed separately."
+        },
+        {
+          "line_number": 73,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute isolated Python interpreter executes constant CLIENT as web-admin with no supplementary groups; expected hash passed as JSON stdin, not code; timeout."
+        },
+        {
+          "line_number": 118,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl show fixed ufdbguard.service properties, explicit locale/PATH and timeout; startup evidence not treated as loaded proof."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_apply.py",
+      "blob": "4ff5d19b195773e07eddbc1c587abc8f1709d0da",
+      "findings": [
+        {
+          "line_number": 13,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Fixed ufdbGuard systemctl status and reload operations reviewed separately."
+        },
+        {
+          "line_number": 46,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl, fixed service and is-active arguments, bounded timeout."
+        },
+        {
+          "line_number": 172,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl reload fixed ufdbguard.service after locked configuration/hash and table rechecks; timeout is uncertain, no automatic retry."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_blacklist_create.py",
+      "blob": "25207b01e3f4c5a640e5ea91aea6145ec5c02cb4",
+      "findings": [
+        {
+          "line_number": 7,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Subprocess is required for reduced-privilege publication worker, reviewed separately."
+        },
+        {
+          "line_number": 273,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute Python with constant WORKER, validated category and inherited root directory fd; content passed by stdin; child runs as ufdb with no supplementary groups and timeout."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_blacklist_integrity.py",
+      "blob": "e7fb1caa5b7743407e9510a256b4f1883dfa019b",
+      "findings": [
+        {
+          "line_number": 6,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Import used to catch TimeoutExpired from bounded compiler callback; this module does not spawn a subprocess directly."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_blacklist_loaded.py",
+      "blob": "2298c171c0fd66b6fab9bc28e6cd273260434fc6",
+      "findings": [
+        {
+          "line_number": 7,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Used for fixed systemctl daemon identity query, reviewed separately."
+        },
+        {
+          "line_number": 249,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl show fixed ufdbguard.service identity properties with bounded timeout and explicit environment."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_blacklist_preflight.py",
+      "blob": "b3eed7a9e8f1e0e0234ca649de2af45ebd4d03bd",
+      "findings": [
+        {
+          "line_number": 14,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native compiler invocation with reduced ufdb identity, reviewed separately."
+        },
+        {
+          "line_number": 76,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Local import for getfacl descriptor-based directory ACL validation, reviewed separately."
+        },
+        {
+          "line_number": 109,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute getfacl fixed options, -- delimiter and inherited checked directory fd; no user command, timeout and explicit environment."
+        },
+        {
+          "line_number": 347,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned disposable compiler directory is group-writable for ufdb output only; checked compiled reader rejects nonregular files, hardlinks, wrong ownership/mode and changes. Dedicated group and isolation must be verified; not safe against hostile ufdb."
+        },
+        {
+          "line_number": 370,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute ufdbGenTable, validated category and generated temporary paths; uid/gid ufdb, no extra groups, bounded timeout and checked output. Native compiler risk remains."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_blacklist_update.py",
+      "blob": "476c921ab1fdeced312cda60cc58e7f0e6091864",
+      "findings": [
+        {
+          "line_number": 11,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native compilation and fixed systemctl operations reviewed separately."
+        },
+        {
+          "line_number": 176,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned disposable compilation directory is group-writable for ufdb output; shared checked reader verifies output identity, mode, size, hardlinks and stability. Dedicated group and isolation require E2E; hostile ufdb is outside the assumed boundary."
+        },
+        {
+          "line_number": 186,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute ufdbGenTable with bounded timeout, validated category by callers and generated paths; ufdb uid/gid and no extra groups; checked reader before returning bytes."
+        },
+        {
+          "line_number": 206,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl is-active for fixed ufdbguard.service with timeout."
+        },
+        {
+          "line_number": 313,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl show fixed ufdbguard.service MainPID with timeout."
+        },
+        {
+          "line_number": 337,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl is-active fixed squid.service in reload health check, bounded timeout."
+        },
+        {
+          "line_number": 360,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl reload fixed ufdbguard.service after snapshot and integrity recheck; reload observation remains required."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/admin/proxy_ufdb_policy.py",
+      "blob": "d27f556ed64f0ee99a8cc3344de437680f6ce338",
+      "findings": [
+        {
+          "line_number": 223,
+          "test_id": "B105",
+          "issue_severity": "LOW",
+          "issue_confidence": "MEDIUM",
+          "disposition": "false_positive",
+          "reason": "The literal pass is a ufdbGuard ACL grammar keyword, not a password or other credential."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/backend/services/squid.py",
+      "blob": "c3386955b432292d10797fc13028ee33701eb0f7",
+      "findings": [
+        {
+          "line_number": 7,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Cache manager metrics use squidclient and handle TimeoutExpired; call reviewed separately."
+        },
+        {
+          "line_number": 30,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute squidclient to fixed loopback port 3128; internal report names come from fixed metrics tuple, prefixed mgr:, timeout. No browser-supplied command."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/backend/services/squid_validator.py",
+      "blob": "5a4355fe4d859a9add003d3686c825764f04af5e",
+      "findings": [
+        {
+          "line_number": 8,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native Squid parser invocation and timeout handling, reviewed separately."
+        },
+        {
+          "line_number": 70,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute squid binary fixed parse flags and generated private config file with bounded size and timeout. No shell; native parsing and invocation identity remain deployment concerns."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/backend/services/system.py",
+      "blob": "b486891cab9926b46a8ff96c07a9a336519667e3",
+      "findings": [
+        {
+          "line_number": 1,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Subprocess run and TimeoutExpired used for service status, reviewed separately."
+        },
+        {
+          "line_number": 12,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute systemctl is-active, service values supplied by fixed SERVICES mapping, timeout. Do not expose arbitrary service names to HTTP callers."
+        }
+      ]
+    },
+    {
+      "path": "proxy-manager/backend/services/ufdb_validation_runner.py",
+      "blob": "a9bb0119c28d27d09ceec6bc05abcc6eac54c199",
+      "findings": [
+        {
+          "line_number": 14,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Native ufdbGuard validator with reduced identity, reviewed separately."
+        },
+        {
+          "line_number": 95,
+          "test_id": "B103",
+          "issue_severity": "MEDIUM",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Root-owned temporary directory allows ufdb group traverse/read only; config mode 0640. Dedicated group and actual deployment identity must be checked."
+        },
+        {
+          "line_number": 114,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Absolute ufdbguardd with fixed verify flags and generated config path, ufdb UID/GID with no extra groups, explicit environment and timeout. Native parser risk remains."
+        }
+      ]
+    },
+    {
+      "path": "scripts/check-source.py",
+      "blob": "6d153b0d5ddc583da914e6f8b76fb83ad53dc1f6",
+      "findings": [
+        {
+          "line_number": 4,
+          "test_id": "B404",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "CI syntax checker invokes Node.js; command resolution reviewed separately."
+        },
+        {
+          "line_number": 23,
+          "test_id": "B603",
+          "issue_severity": "LOW",
+          "issue_confidence": "HIGH",
+          "disposition": "controlled_risk",
+          "reason": "Node resolved to absolute regular file from trusted CI/LAB PATH; fixed --check flag and local JS path, bounded timeout, no shell. PATH trust remains required."
+        }
+      ]
+    }
+  ]
+}
