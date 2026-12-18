@@ -18,7 +18,7 @@ Public releases are planned to follow Semantic Versioning.
 - Verification-only Ansible re-execution passed with 15 successful tasks, no reported changes or failures, and 69 skipped installation tasks.
 - A controlled VM reboot restored services and filtering without intervention; all ten checked persistent files retained their SHA-256 hashes.
 - Audit of the installed application Python environment reported no known vulnerabilities. The Debian native audit remains subject to residual risk review; consult [release validation](docs/release-validation.md).
-- Updated preflight fact access to explicit `ansible_facts` keys for forward compatibility. Verification of the updated playbook remains a release gate.
+- Updated preflight fact access to explicit `ansible_facts` keys. Syntax validation and verification-only re-execution passed with `ANSIBLE_INJECT_FACT_VARS=False` on ansible-core 2.22.1 (15 ok, 0 changed, 0 failed, 69 skipped). This is not a test of ansible-core 2.24 itself.
 
 ### Known limitations
 

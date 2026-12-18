@@ -20,9 +20,9 @@ Acceptance was performed in an isolated Debian 12 Bookworm VM using IP-based cli
 | Filtering after reboot | Passed: allowed CONNECT 200 and denied CONNECT 503, with PASS and BLOCK decisions in the filter log |
 | Installed application Python dependency consistency and vulnerability audit | Passed: `pip check` and `pip-audit 2.10.1` (no known vulnerabilities reported) |
 | Debian native package audit | Collection completed; unresolved findings require security disposition |
-| Updated Ansible fact access | Pending re-execution of the updated preflight and verification-only path |
+| Updated Ansible fact access | Passed: syntax check and verification-only re-execution with `ANSIBLE_INJECT_FACT_VARS=False` on ansible-core 2.22.1; 15 ok, 0 changed, 0 unreachable, 0 failed, 69 skipped |
 
-Verification-only re-execution is intentionally not general convergence or an upgrade. It checks the pinned application revision without reinstalling or replacing mutable site configuration. The reboot confirms startup recovery, not automatic reconnection after every possible filter outage.
+Verification-only re-execution is intentionally not general convergence or an upgrade. It checks the pinned application revision without reinstalling or replacing mutable site configuration. The reboot confirms startup recovery, not automatic reconnection after every possible filter outage. The updated fact-access test exercised the revised assertions and repeat-run path without relying on injected top-level facts. It does not establish compatibility with an untested future Ansible version. The controller emitted a Cryptography DSA deprecation warning; no fact-injection deprecation or execution failure was reported.
 
 ## Native dependencies and residual security risk
 
@@ -34,6 +34,6 @@ Before approving a new production rollout, evaluate applicability, obtain availa
 
 ## Release disposition
 
-Functional acceptance of the reference deployment is complete. A stable production deployment approval is not implied: native dependency findings and verification of the updated playbook must be addressed before the final release decision. The current automation remains limited to one fresh isolated Debian 12 VM; domain integration, upgrades, production policy migration and fleet drift remediation are not validated. No independent security certification is claimed.
+Functional acceptance of the reference deployment is complete. A stable production deployment approval is not implied: native dependency findings require mitigation or a documented, authorized residual-risk decision before a stable production rollout can be approved. The current automation remains limited to one fresh isolated Debian 12 VM; domain integration, upgrades, production policy migration and fleet drift remediation are not validated. No independent security certification is claimed.
 
 Review dependencies and current advisory status for the target environment before each deployment; validate a separately provisioned system before production cutover.
