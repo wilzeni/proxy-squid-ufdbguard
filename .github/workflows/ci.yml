@@ -1,4 +1,5 @@
 name: CI
+run-name: 'CI #${{ github.run_number }} — Regression and compatibility'
 
 on:
   push:

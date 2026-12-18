@@ -54,6 +54,9 @@ secrets/
 vault-password*
 
 # Local deployment configuration
+ansible-private/
+*.inventory.yml
+ansible/inventory.local.yml
 *.env
 credentials.json
 session.key

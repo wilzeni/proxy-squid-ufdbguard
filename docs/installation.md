@@ -1,6 +1,6 @@
 # Manual installation (Debian 12)
 
-**Reference validation:** the consolidated distribution passed installation, HTTPS functional checks and reboot on Debian 12 with IP-only client access, after the state-directory initialization correction included in this release. AD/Kerberos was not tested in that final lab. Use a dedicated lab VM and a snapshot. Do not run these commands on an existing production proxy. Review each command and stop on errors. There is no Ansible installer yet.
+**Reference validation:** the consolidated distribution passed installation, HTTPS functional checks and reboot on Debian 12 with IP-only client access, after the state-directory initialization correction included in this release. AD/Kerberos was not tested in that final lab. Use a dedicated lab VM and a snapshot. Do not run these commands on an existing production proxy. Review each command and stop on errors. A separately documented [Ansible fresh-install lab candidate](../ansible/README.md) is available for Debian 12; this page remains the manual procedure.
 
 ## 1. Prerequisites
 
@@ -24,8 +24,8 @@ sudo systemctl stop squid nginx
 Clone the public repository to a user-owned working directory (after the release is available). Run subsequent commands from its root unless indicated otherwise.
 
 ```bash
-git clone https://github.com/wilzeni/debian-squid-ufdbguard.git
-cd debian-squid-ufdbguard
+git clone https://github.com/wilzeni/proxy-squid-ufdbguard.git
+cd proxy-squid-ufdbguard
 REPO="$PWD"
 ```
 

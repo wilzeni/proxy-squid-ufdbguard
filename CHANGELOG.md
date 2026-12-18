@@ -2,6 +2,17 @@
 
 Public releases are planned to follow Semantic Versioning.
 
+## [Unreleased] - v1.1.0 candidate
+
+### Added
+
+- Ansible fresh-install lab candidate for a single isolated Debian 12 VM, using a pinned reviewed application source, external inventory/TLS material and a verification-only repeat run.
+- Installation documentation for the Ansible controller, deployment workflow, Windows private CA trust and acceptance boundaries.
+
+### Validation
+
+- Initial E2E deployment, TLS, filtering, controlled recovery, authenticated administrative blacklist lifecycle and browser checks passed in the isolated IP-only lab. Repeat-run verification, reboot/persistence and dependency audit remain pending release gates; no production or AD/Kerberos installer validation is claimed.
+
 ## [1.0.0] - Initial release
 
 ### Added
@@ -52,4 +63,4 @@ Public releases are planned to follow Semantic Versioning.
 
 - Complete category lifecycle management.
 - Single-level configuration rollback.
-- Ansible-based deployment.
+- Full Ansible drift remediation, upgrades and separately validated domain-enabled deployment.

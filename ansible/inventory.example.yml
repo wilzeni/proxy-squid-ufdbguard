@@ -1,0 +1,20 @@
+all:
+  children:
+    proxy_lab:
+      hosts:
+        proxy_e2e:
+          ansible_host: REPLACE_WITH_NEW_VM_IP
+          ansible_user: REPLACE_WITH_SSH_USER
+          proxy_expected_hostname: proxy-e2e
+      vars:
+        ansible_python_interpreter: /usr/bin/python3
+        proxy_confirm_fresh_lab: false
+        # Mandatory: populate with actual protected short hostnames in the private copy.
+        proxy_protected_hostnames: []
+        proxy_hostname: proxy-e2e.example.test
+        proxy_client_cidr: REPLACE_WITH_TEST_WORKSTATION_IP/32
+        # Controller paths, outside Git. Supply a certificate chain, key and trusted CA.
+        proxy_tls_cert: /path/outside/repo/proxy.crt
+        proxy_tls_key: /path/outside/repo/proxy.key
+        proxy_tls_ca: /path/outside/repo/ca.crt
+        proxy_admin_username: admin

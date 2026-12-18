@@ -1,4 +1,5 @@
 name: Security
+run-name: 'Security #${{ github.run_number }} — Security analysis'
 
 on:
   push:
