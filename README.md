@@ -1,6 +1,8 @@
 # Debian Squid Proxy with ufdbGuard
 
-A self-hosted web proxy and domain filtering solution for Debian, with an integrated web administration panel called Proxy Manager.
+A self-hosted corporate web proxy and domain-filtering solution for Debian, combining Squid, ufdbGuard, optional Active Directory authentication and an integrated web administration panel called Proxy Manager.
+
+Developed for real-world infrastructure operations, the project is in active use in a corporate production environment. This public repository provides a configurable distribution of the solution, with deployment documentation, security controls and automated validation. Organization-specific policies, credentials and infrastructure details are intentionally excluded.
 
 ## Features
 
@@ -16,7 +18,7 @@ A self-hosted web proxy and domain filtering solution for Debian, with an integr
 - Configuration rollback, HTTP hardening and structured administrative audit (v1.1.0 candidate).
 - Privilege-separated administrative helpers communicating through Unix sockets.
 - HTTPS management interface behind Nginx.
-- Ansible fresh Debian 12 lab deployment candidate (see the validation scope below).
+- Ansible automation for new Debian 12 deployments, with explicit target safeguards and a documented validation scope.
 
 ## Architecture
 
@@ -53,7 +55,7 @@ These are reference versions, not minimum supported versions. Individual fixes a
 ## Repository structure
 
 ```text
-ansible/                       Fresh Debian 12 lab deployment candidate
+ansible/                       Automated fresh installation and deployment verification
 configs/                       Generic configuration examples
 docs/                          Installation and architecture notes
 examples/blacklists/            Single fictional category
@@ -74,7 +76,7 @@ README.md
 
 ## Documentation
 
-- [Ansible deployment (Debian 12 lab candidate)](ansible/README.md)
+- [Ansible deployment (Debian 12)](ansible/README.md)
 - [Manual installation](docs/installation.md)
 - [Proxy Manager installation](docs/proxy-manager.md)
 - [Troubleshooting](docs/troubleshooting.md)
@@ -86,21 +88,28 @@ README.md
 
 ## Customization
 
-Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials and filtering policies.
+Each installation must supply its own DNS hostname, client network, TLS certificate and key, administrator credentials and filtering policies. Configure the Active Directory domain and Kerberos realm when directory-based authentication is required.
 
 The repository includes one fictional category, `Example_Blocklist`, with `example.com` as its only entry. Compiled tables must be generated locally. Production credentials, filtering data, logs and backups are not distribution artifacts.
 
-## Deployment status and roadmap
+## Production deployment
 
-Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use. For the v1.1.0 candidate, the pinned Ansible fresh installation, native filtering, controlled recovery, external HTTPS, authenticated API operations and browser checks passed in the isolated Debian 12 E2E lab. Repeat-run verification, reboot/persistence and dependency audit remain release gates; automatic recovery after restarting ufdbGuard remains a known limitation.
+The solution is designed for managed corporate networks. Use a reviewed release and follow the [manual installation guide](docs/installation.md) and, where required, the [Active Directory/Kerberos configuration guide](docs/authentication.md). Before a production rollout, review the filtering and authentication policies, restrict management access, provision trusted TLS certificates, audit dependencies, verify expected allow/deny behavior and document backups, monitoring and recovery. Validate changes on a separate system before applying them during an approved maintenance window.
+
+The [Ansible deployment guide](ansible/README.md) describes automation for a clean Debian 12 instance, including a pinned application revision, private inventory, TLS prerequisites and repeat-run verification. Validation to date covers a single isolated VM using IP-based client access. It is not an in-place upgrade, domain-join automation or full drift-remediation role; do not run it on an existing production proxy.
+
+## Release validation and roadmap
+
+Corporate production use and public-release validation are distinct: the organization's deployed configuration is maintained separately from this generic distribution, and each release must be validated for its intended environment.
+
+- **v1.0.0:** the initial public distribution passed clean Debian 12 installation (with the state-directory correction), HTTPS functional checks and reboot with IP-based client access.
+- **v1.1.0 (in development):** the pinned Ansible deployment, native filtering, controlled recovery, external HTTPS, authenticated API operations and browser checks passed in an isolated Debian 12 end-to-end validation environment. Repeat-run verification, reboot/persistence and dependency audit remain release gates. The public automation has not been validated for AD/Kerberos deployment. Automatic recovery after restarting ufdbGuard remains a known limitation; see [troubleshooting](docs/troubleshooting.md).
+
+Automated regression tests and security checks support the release process; they do not replace environment-specific acceptance testing.
 
 Configured categories, including `Example_Blocklist`, cannot be deleted through the panel. Removing an ACL selector alone does not remove the category declaration. Category declaration changes require an administrator-managed configuration change outside the panel; at least one category must remain for the current administrative validator. Do not delete configured files directly.
 
-- Automated regression tests and security checks.
-- Versioned delivery artifacts.
-- Complete the remaining lab acceptance gates and release review.
-
-The [Ansible deployment guide](ansible/README.md) documents the implemented single-VM, fresh-install lab candidate and its pinned application source, private inventory and TLS prerequisites. It is not an upgrade, production installer or full drift-remediation role. The manual installation remains available.
+Next milestones include completing release acceptance, publishing versioned delivery artifacts and extending deployment automation.
 
 ## License
 

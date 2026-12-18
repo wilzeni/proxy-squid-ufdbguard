@@ -44,4 +44,4 @@ configuration and credentials.
 
 ## Local table format
 
-Use ufdbGuard 1.35.8 and compile local tables with `ufdbGenTable -W -n -F 2.2`. The administrative consistency check supports this local unencrypted format. The compiler truncates internal table tags to 15 bytes; distinct full category names sharing a prefix were independently filtered in the lab.
+Use ufdbGuard 1.35.8 and compile local tables with `ufdbGenTable -W -n -F 2.2`. The administrative consistency check supports this local unencrypted format. The compiler truncates internal table tags to 15 bytes; distinct full category names sharing a prefix were independently filtered in the reference validation environment.

@@ -1,6 +1,8 @@
 # Ansible deployment
 
-The Ansible playbook provisions a **fresh, isolated Debian 12 VM** with Squid, ufdbGuard, Nginx and Proxy Manager. It is a release installer, not a production migration or general-purpose configuration-management role.
+The Ansible playbook automates the fresh installation of Squid, ufdbGuard, Nginx and Proxy Manager on Debian 12. It is intended to make deployment reproducible while preserving explicit safeguards against changes to protected systems.
+
+**Current deployment scope:** the proxy solution is used in corporate production, but validation of this version of the automation has been limited to a single fresh, isolated Debian 12 VM with IP-based access. Use a disposable target for acceptance testing. The playbook is not a production migration, domain-join installer or general-purpose configuration-management role. The [manual installation guide](../docs/installation.md) and [Active Directory authentication guide](../docs/authentication.md) cover the separately reviewed deployment procedures.
 
 The application source is intentionally pinned to the reviewed Git commit `a0079aa42ccb784a774705d7c5c886d06acd4bd1` in `site.yml`. Do not substitute the current branch's source archive or relabel a different archive to satisfy the revision check.
 
@@ -14,14 +16,14 @@ The application source is intentionally pinned to the reviewed Git commit `a0079
 | HTTPS | Installs externally supplied TLS certificate, key and CA, validates the Nginx configuration, and verifies the login endpoint against the supplied CA and hostname. |
 | Completion | Checks six services/sockets and four TCP listeners, removes the temporary credential bundle and records the completed source revision. |
 
-It uses Ansible built-in modules plus native system commands. The generic lab configuration removes Kerberos authentication from the Squid example and allows the specified IPv4 workstation (/32) and the existing localhost rule. It does not join Active Directory, issue certificates, configure DNS/firewalls or migrate an existing installation. HTTPS here protects the management interface; it does not enable TLS interception of proxied traffic.
+It uses Ansible built-in modules plus native system commands. The IP-based acceptance configuration removes Kerberos authentication from the Squid example and allows the specified IPv4 workstation (/32) and the existing localhost rule. It does not join Active Directory, issue certificates, configure DNS/firewalls or migrate an existing installation. HTTPS here protects the management interface; it does not enable TLS interception of proxied traffic.
 
 ## 1. Prerequisites
 
 - **Controller:** Linux with Git, OpenSSH, a compatible Python interpreter and ansible-core. The reference E2E controller used Python 3.13.18 and ansible-core 2.22.1.
 - **Target:** dedicated, disposable Debian 12 VM with Python 3 at `/usr/bin/python3`, systemd, SSH and working sudo. Take a clean snapshot, verify its SSH host key and ensure no existing proxy, Nginx, ufdbGuard or related state is installed.
-- **Network:** working DNS, synchronized time and outbound access to Debian package mirrors, PyPI and the upstream ufdbGuard source site. On the isolated lab network, restrict inbound SSH and HTTPS to authorized administrators and TCP 3128 to the single authorized workstation. Keep internal listeners (TCP 3977 and 8088) on loopback; do not expose them externally. The playbook does not implement firewall rules.
-- **TLS:** obtain the management server certificate including any required intermediate chain, its matching private key usable by Nginx, and the trusted public issuing root CA certificate. The certificate must include the management FQDN in its SAN. Use an already trusted enterprise/public CA or an approved private lab CA. Never use another installation's private keys.
+- **Network:** working DNS, synchronized time and outbound access to Debian package mirrors, PyPI and the upstream ufdbGuard source site. On the isolated validation network, restrict inbound SSH and HTTPS to authorized administrators and TCP 3128 to the single authorized workstation. Keep internal listeners (TCP 3977 and 8088) on loopback; do not expose them externally. The playbook does not implement firewall rules.
+- **TLS:** obtain the management server certificate including any required intermediate chain, its matching private key usable by Nginx, and the trusted public issuing root CA certificate. The certificate must include the management FQDN in its SAN. Use an already trusted enterprise/public CA or an approved private CA. Never use another installation's private keys.
 
 For a new controller, install a trusted Python 3.13 interpreter first if unavailable, then create an isolated environment. The following is the reference controller version, not a claim of compatibility with every other version:
 
@@ -36,7 +38,7 @@ The controller's transitive dependencies and the application's runtime dependenc
 
 ## 2. Obtain the source and create the deployment archive
 
-From an administrator-owned working directory on the controller, clone the development branch containing this candidate:
+From an administrator-owned working directory on the controller, clone the development branch containing the current deployment automation:
 
 ```sh
 git clone --branch develop/v1.1.0 https://github.com/wilzeni/proxy-squid-ufdbguard.git
@@ -120,9 +122,9 @@ Use `--ask-become-pass` when sudo requires a password. A fresh run installs and 
 
 ## 5. Access and validate the management interface
 
-Configure DNS to resolve the management FQDN to the test VM. On an isolated lab workstation only, an authorized temporary hosts-file entry is an alternative to changing corporate DNS. Use the configured hostname rather than its IP unless that IP is covered by the certificate.
+Configure DNS to resolve the management FQDN to the new validation instance. On an isolated test workstation only, an authorized temporary hosts-file entry is an alternative to changing corporate DNS. Use the configured hostname rather than its IP unless that IP is covered by the certificate.
 
-On Windows, if the private lab root CA is not already trusted, transfer only its public certificate over a trusted channel, compare its SHA-256 hash to the original, and follow [the private CA trust procedure in the Proxy Manager guide](../docs/proxy-manager.md). It includes import into the current user's Trusted Root Certification Authorities store and removal of temporary trust after testing. Never bypass browser certificate or HSTS warnings. A certificate chain already trusted by the workstation normally needs no additional root import.
+On Windows, if the approved private root CA is not already trusted, transfer only its public certificate over a trusted channel, compare its SHA-256 hash to the original, and follow [the private CA trust procedure in the Proxy Manager guide](../docs/proxy-manager.md). It includes import into the current user's Trusted Root Certification Authorities store and removal of temporary trust after testing. Never bypass browser certificate or HSTS warnings. A certificate chain already trusted by the workstation normally needs no additional root import.
 
 Open `https://<management-fqdn>` in the browser. Verify login, logout, dashboard, Squid/ufdbGuard views and the unconfigured blacklist lifecycle using fictional data. Validate that unauthorized access is denied and that configuration save, apply and rollback behave as documented. Test the proxy from the authorized workstation and verify allowed and blocked requests with filter logs; a failed CONNECT alone is not proof that a filtering policy was applied. Also verify denied access from an unauthorized client.
 
@@ -132,10 +134,10 @@ If a first install fails, stop, preserve the diagnostic output and restore the c
 
 Repeat the full command on the same completed revision to run health checks without reinstalling or overwriting mutable configuration, credentials, filtering or journal state. This is **verification-only re-execution**, not general Ansible convergence, drift remediation, update or upgrade support. Do not delete the marker to force a reinstall. The marker and authority confirmation are not substitutes for an isolated environment and a VM snapshot.
 
-Before production consideration, audit resolved dependencies, verify actual permissions and listener restrictions, reboot and verify service persistence and filtering, and exercise failure/recovery in a disposable snapshot. The known ufdbGuard restart limitation may require a controlled Squid restart; see [troubleshooting](../docs/troubleshooting.md). Do not add unrestricted privileges or disable fail-closed filtering to make recovery pass.
+Before approving the automation for a production rollout, audit resolved dependencies, verify actual permissions and listener restrictions, reboot and verify service persistence and filtering, and exercise failure/recovery in a disposable snapshot. The known ufdbGuard restart limitation may require a controlled Squid restart; see [troubleshooting](../docs/troubleshooting.md). Do not add unrestricted privileges or disable fail-closed filtering to make recovery pass.
 
 ## 7. Validation status and scope
 
-The pinned application source and candidate playbook were used in the Debian 12 E2E lab. Fresh deployment, external HTTPS, authenticated API blacklist lifecycle, fail-closed filtering, controlled proxy recovery and browser functional checks were exercised successfully. Automatic recovery after restarting ufdbGuard was not consistently successful.
+The pinned application source and playbook were exercised in an isolated Debian 12 end-to-end acceptance environment. Fresh deployment, external HTTPS, authenticated API blacklist lifecycle, fail-closed filtering, controlled proxy recovery and browser functional checks were exercised successfully. Automatic recovery after restarting ufdbGuard was not consistently successful.
 
-Repeat-run verification, reboot/persistence and dependency audit remain release gates for this candidate until separately recorded as passed. AD/Kerberos installation, in-place upgrades, multiple targets, production policy migration, certificate issuance and full drift remediation are outside this playbook's validated scope. The manual installation and authentication guides remain available for those separately reviewed procedures.
+Repeat-run verification, reboot/persistence and dependency audit remain release gates for the v1.1.0 automation until separately recorded as passed. AD/Kerberos installation, in-place upgrades, multiple targets, production policy migration, certificate issuance and full drift remediation are outside this playbook's validated scope. The manual installation and authentication guides remain available for those separately reviewed procedures.
