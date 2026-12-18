@@ -1,6 +1,6 @@
-# Ansible deployment — Debian 12 lab candidate
+# Ansible deployment
 
-The Ansible playbook provisions a **fresh, isolated Debian 12 VM** with Squid, ufdbGuard, Nginx and Proxy Manager. It is a release-candidate lab installer, not a production migration or general-purpose configuration-management role.
+The Ansible playbook provisions a **fresh, isolated Debian 12 VM** with Squid, ufdbGuard, Nginx and Proxy Manager. It is a release installer, not a production migration or general-purpose configuration-management role.
 
 The application source is intentionally pinned to the reviewed Git commit `a0079aa42ccb784a774705d7c5c886d06acd4bd1` in `site.yml`. Do not substitute the current branch's source archive or relabel a different archive to satisfy the revision check.
 
