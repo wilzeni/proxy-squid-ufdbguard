@@ -6,13 +6,25 @@ Public releases are planned to follow Semantic Versioning.
 
 ### Added
 
+- Automated regression tests, Debian 12 compatibility checks, Bandit static analysis, dependency auditing and secret scanning in GitHub Actions.
+- Server-side revocable administrator sessions, HTTP hardening, structured administrative auditing, configuration rollback and serialized privileged operations with recovery procedures.
 - Ansible fresh-install automation for a single isolated Debian 12 VM, using a pinned reviewed application source, external inventory/TLS material and a verification-only repeat run.
 - Installation documentation for the Ansible controller, deployment workflow, Windows private CA trust and acceptance boundaries.
 - Clarified corporate production use of the solution, public-release validation scope and operational deployment guidance.
 
 ### Validation
 
-- Initial E2E deployment, TLS, filtering, controlled recovery, authenticated administrative blacklist lifecycle and browser checks passed in the isolated IP-only acceptance environment. Repeat-run verification, reboot/persistence and dependency audit remain pending release gates; no production or AD/Kerberos installer validation is claimed.
+- Initial deployment, TLS, filtering, controlled recovery, authenticated administrative blacklist lifecycle and browser checks passed in the isolated IP-based acceptance environment.
+- Verification-only Ansible re-execution passed with 15 successful tasks, no reported changes or failures, and 69 skipped installation tasks.
+- A controlled VM reboot restored services and filtering without intervention; all ten checked persistent files retained their SHA-256 hashes.
+- Audit of the installed application Python environment reported no known vulnerabilities. The Debian native audit remains subject to residual risk review; consult [release validation](docs/release-validation.md).
+- Updated preflight fact access to explicit `ansible_facts` keys. Syntax validation and verification-only re-execution passed with `ANSIBLE_INJECT_FACT_VARS=False` on ansible-core 2.22.1 (15 ok, 0 changed, 0 failed, 69 skipped). This is not a test of ansible-core 2.24 itself.
+
+### Known limitations
+
+- Unresolved security issues in native Debian 12 dependencies require mitigation or documented risk acceptance before production rollout; no package-level security certification or independent audit is claimed.
+- Automatic helper recovery following an isolated ufdbGuard restart is not guaranteed. The existing controlled Squid restart procedure remains documented.
+- The public Ansible automation is not an in-place upgrade, production policy migration, AD/Kerberos installer, or full drift-remediation role.
 
 ## [1.0.0] - Initial release
 
@@ -63,5 +75,4 @@ Public releases are planned to follow Semantic Versioning.
 ## Planned
 
 - Complete category lifecycle management.
-- Single-level configuration rollback.
 - Full Ansible drift remediation, upgrades and separately validated domain-enabled deployment.

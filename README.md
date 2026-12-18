@@ -103,13 +103,13 @@ The [Ansible deployment guide](ansible/README.md) describes automation for a cle
 Corporate production use and public-release validation are distinct: the organization's deployed configuration is maintained separately from this generic distribution, and each release must be validated for its intended environment.
 
 - **v1.0.0:** the initial public distribution passed clean Debian 12 installation (with the state-directory correction), HTTPS functional checks and reboot with IP-based client access.
-- **v1.1.0 (in development):** the pinned Ansible deployment, native filtering, controlled recovery, external HTTPS, authenticated API operations and browser checks passed in an isolated Debian 12 end-to-end validation environment. Repeat-run verification, reboot/persistence and dependency audit remain release gates. The public automation has not been validated for AD/Kerberos deployment. Automatic recovery after restarting ufdbGuard remains a known limitation; see [troubleshooting](docs/troubleshooting.md).
+- **v1.1.0 (release candidate):** fresh deployment, end-to-end functional checks, verification-only re-execution and reboot persistence passed in an isolated IP-based Debian 12 environment. The installed application Python dependencies passed the known-vulnerability audit. The native package audit found unresolved Debian security issues and no available fixes in the configured repositories at the time of review. A new production rollout requires a separate security decision; the candidate is not a claim of a vulnerability-free deployment. The updated Ansible preflight was also verified with fact injection disabled. See [release validation](docs/release-validation.md) for the evidence, remaining security review and scope.
 
 Automated regression tests and security checks support the release process; they do not replace environment-specific acceptance testing.
 
 Configured categories, including `Example_Blocklist`, cannot be deleted through the panel. Removing an ACL selector alone does not remove the category declaration. Category declaration changes require an administrator-managed configuration change outside the panel; at least one category must remain for the current administrative validator. Do not delete configured files directly.
 
-Next milestones include completing release acceptance, publishing versioned delivery artifacts and extending deployment automation.
+Next milestones include completing the residual security review, publishing versioned delivery artifacts, and evaluating Debian 13 and domain-enabled deployment in a separate acceptance environment.
 
 ## License
 
