@@ -6,12 +6,13 @@ Public releases are planned to follow Semantic Versioning.
 
 ### Added
 
-- Ansible fresh-install lab candidate for a single isolated Debian 12 VM, using a pinned reviewed application source, external inventory/TLS material and a verification-only repeat run.
+- Ansible fresh-install automation for a single isolated Debian 12 VM, using a pinned reviewed application source, external inventory/TLS material and a verification-only repeat run.
 - Installation documentation for the Ansible controller, deployment workflow, Windows private CA trust and acceptance boundaries.
+- Clarified corporate production use of the solution, public-release validation scope and operational deployment guidance.
 
 ### Validation
 
-- Initial E2E deployment, TLS, filtering, controlled recovery, authenticated administrative blacklist lifecycle and browser checks passed in the isolated IP-only lab. Repeat-run verification, reboot/persistence and dependency audit remain pending release gates; no production or AD/Kerberos installer validation is claimed.
+- Initial E2E deployment, TLS, filtering, controlled recovery, authenticated administrative blacklist lifecycle and browser checks passed in the isolated IP-only acceptance environment. Repeat-run verification, reboot/persistence and dependency audit remain pending release gates; no production or AD/Kerberos installer validation is claimed.
 
 ## [1.0.0] - Initial release
 
@@ -43,7 +44,7 @@ Public releases are planned to follow Semantic Versioning.
 - Reject Squid parser errors even when the parser exits successfully (BUG-003).
 - Default to fail-closed on filter errors, unavailability and reload; document manual Squid recovery (BUG-004).
 - Recompile and compare normalized local UFDB 2.2 tables before administrative apply and configured-category updates (BUG-005).
-- Document 15-byte internal table-name truncation; two categories sharing a prefix were independently filtered in the reference lab (REV-001).
+- Document 15-byte internal table-name truncation; two categories sharing a prefix were independently filtered in the reference validation environment (REV-001).
 - Consolidate bootstrap installation, helper log directory, Nginx timeouts and filtering defaults in the manual deployment guide (REV-002).
 - Create persistent administrative state with tmpfiles before the first bootstrap, independent of socket activation.
 
@@ -53,11 +54,11 @@ Public releases are planned to follow Semantic Versioning.
 - Integrity validation targets locally compiled unencrypted UFDB 2.2 tables, not all commercial or other table formats.
 - Socket and HTTP timeouts are not transaction deadlines. Do not automatically retry an ambiguous administrative response.
 - Configured-category deletion (including the example category), declaration editing and removal of the last category are not supported through the panel.
-- AD/Kerberos integration was not tested in the final IP-only lab. No independent security audit is claimed.
+- AD/Kerberos integration was not tested during final IP-only release acceptance. No independent security audit is claimed.
 
 ### Validation
 
-- Debian 12 clean-VM deployment completed with the state-directory initialization correction. HTTPS login, dashboard, save/apply for both services, local category create/edit/delete, logout and post-reboot filtering passed. The final archive incorporates the exact tmpfiles correction used in that lab; it was not installed a second time from scratch.
+- Debian 12 clean-VM deployment completed with the state-directory initialization correction. HTTPS login, dashboard, save/apply for both services, local category create/edit/delete, logout and post-reboot filtering passed. The final archive incorporates the exact tmpfiles correction used in that validation environment; it was not installed a second time from scratch.
 
 ## Planned
 

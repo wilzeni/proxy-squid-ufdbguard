@@ -131,9 +131,9 @@ sudo systemctl status nginx.service --no-pager
 
 The management HTTPS certificate must be trusted by the administrator's browser before login. A certificate issued by an already trusted public or enterprise CA normally requires no additional client configuration, provided Nginx serves the necessary intermediate certificates and the certificate matches the configured hostname.
 
-For a private lab CA that is not already trusted, configure trust on the Windows administration workstation before using Proxy Manager. This is for the management web interface; it does not enable TLS interception by Squid or require installing this CA on every proxy client.
+For an approved private CA that is not already trusted, configure trust on the Windows administration workstation before using Proxy Manager. This is for the management web interface; it does not enable TLS interception by Squid or require installing this CA on every proxy client.
 
-1. Configure DNS for the chosen management hostname. For an isolated lab without DNS, an authorized administrator may temporarily map the hostname to the lab server IP in `%SystemRoot%\System32\drivers\etc\hosts`. Use the configured hostname, not the raw IP, unless the server certificate explicitly includes that IP. Remove temporary mappings after the lab.
+1. Configure DNS for the chosen management hostname. For an isolated acceptance environment without DNS, an authorized administrator may temporarily map the hostname to the validation server IP in `%SystemRoot%\System32\drivers\etc\hosts`. Use the configured hostname, not the raw IP, unless the server certificate explicitly includes that IP. Remove temporary mappings when testing is complete; use managed DNS in production.
 2. Obtain only the **public root CA certificate** (for example, `ca.crt`) from the administrator who provisioned the deployment, using a trusted transfer channel. Verify its subject, validity, CA basic constraints and SHA-256 file hash against the independently verified original. Never copy or publish the CA private key or the server private key.
 
    On the trusted provisioning host, calculate the hash of the original public CA file:
@@ -150,7 +150,7 @@ For a private lab CA that is not already trusted, configure trust on the Windows
 
    Stop if the hashes differ or the CA identity cannot be independently confirmed.
 
-3. With authorization under the workstation's security policy, import the verified root CA into the current user's Trusted Root Certification Authorities store. Prefer an isolated lab workstation for temporary trust. Check whether the exact CA is already present before adding it; approve the Windows trust prompt only after confirming its identity.
+3. With authorization under the workstation's security policy, import the verified root CA into the current user's Trusted Root Certification Authorities store. Prefer an isolated test workstation for temporary trust. Check whether the exact CA is already present before adding it; approve the Windows trust prompt only after confirming its identity.
 
    ```powershell
    certutil.exe -user -addstore Root .\ca.crt
@@ -160,7 +160,7 @@ For a private lab CA that is not already trusted, configure trust on the Windows
 
 4. Reopen the browser and access the configured HTTPS hostname. Confirm successful certificate validation and the login page before entering credentials. If `NET::ERR_CERT_AUTHORITY_INVALID` persists, verify hostname resolution, the presented certificate and its issuing chain, validity and browser/enterprise trust policy. Do not bypass certificate warnings, disable HSTS, use `curl -k`, or weaken the application's HTTPS protections.
 
-5. After the lab, if you added the temporary CA in step 3 and it is no longer needed, remove only that exact certificate from the current user's store. Replace `CA_THUMBPRINT` with the recorded thumbprint:
+5. After temporary acceptance testing, if you added the temporary CA in step 3 and it is no longer needed, remove only that exact certificate from the current user's store. Replace `CA_THUMBPRINT` with the recorded thumbprint:
 
    ```powershell
    certutil.exe -user -delstore Root CA_THUMBPRINT
@@ -170,7 +170,7 @@ For a private lab CA that is not already trusted, configure trust on the Windows
 
 ### 4.2. Browser and functional verification
 
-Open the configured HTTPS URL in a browser. Test the correct administrator credentials and a rejected password, logout, session invalidation, dashboard metrics, and read-only views. Test save and apply separately and verify that invalid configuration is rejected. Create, edit and delete fictional categories in the lab, validate compiled files, and verify that configured-category deletion is rejected; remove all references and the category declaration through an administrator-managed configuration change outside the panel, validate and apply successfully before deleting a now-unconfigured category. The validator requires at least one configured category; the panel cannot remove the example category declaration or the last category in this release. Use a snapshot and verify service integrity after each test. Reboot and check runtime directory and socket permissions, bootstrap evidence and filtering again. Test fail-closed behavior on the lab only; verify recovery after the filter returns (see troubleshooting). Never weaken origin or cookie validation to make a test pass.
+Open the configured HTTPS URL in a browser. Test the correct administrator credentials and a rejected password, logout, session invalidation, dashboard metrics, and read-only views. Test save and apply separately and verify that invalid configuration is rejected. On a separate acceptance instance, create, edit and delete fictional categories, validate compiled files, and verify that configured-category deletion is rejected; remove all references and the category declaration through an administrator-managed configuration change outside the panel, validate and apply successfully before deleting a now-unconfigured category. The validator requires at least one configured category; the panel cannot remove the example category declaration or the last category in this release. Use a snapshot and verify service integrity after each test. Reboot and check runtime directory and socket permissions, bootstrap evidence and filtering again. Exercise simulated filter outages only on the isolated acceptance instance; verify recovery after the filter returns (see troubleshooting). Never weaken origin or cookie validation to make a test pass.
 
 ## 5. Operational notes
 

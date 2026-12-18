@@ -1,6 +1,8 @@
 # Manual installation (Debian 12)
 
-**Reference validation:** the consolidated distribution passed installation, HTTPS functional checks and reboot on Debian 12 with IP-only client access, after the state-directory initialization correction included in this release. AD/Kerberos was not tested in that final lab. Use a dedicated lab VM and a snapshot. Do not run these commands on an existing production proxy. Review each command and stop on errors. A separately documented [Ansible fresh-install lab candidate](../ansible/README.md) is available for Debian 12; this page remains the manual procedure.
+This guide describes the manual installation of a new Debian 12 corporate proxy server. Provision and validate the new instance separately before making it available to production clients. Use a dedicated VM and a clean snapshot; do not run fresh-install commands on an existing production proxy. Review each command and stop on errors.
+
+**Reference validation:** the consolidated public distribution passed installation, HTTPS functional checks and reboot on Debian 12 with IP-only client access, after the state-directory initialization correction included in this release. AD/Kerberos was not included in that final acceptance run; follow the [authentication guide](authentication.md) and validate directory integration for your environment. A separately documented [Ansible deployment](../ansible/README.md) is available for fresh Debian 12 acceptance instances.
 
 ## 1. Prerequisites
 
@@ -15,7 +17,7 @@ sudo apt install squid squidclient nginx python3 python3-venv acl git curl \
   libssl-dev netcat-openbsd wget logrotate
 ```
 
-On the fresh lab only, stop Squid and Nginx until their reviewed configurations are ready:
+On the new, dedicated instance only, stop Squid and Nginx until their reviewed configurations are ready:
 
 ```bash
 sudo systemctl stop squid nginx
@@ -103,7 +105,7 @@ sudo systemd-analyze verify /etc/systemd/system/ufdbguard.service
 sudo -u ufdb /usr/local/ufdbguard/bin/ufdbguardd -c /usr/local/ufdbguard/etc/ufdbGuard.conf -C verify
 ```
 
-Review validation output, including evidence that the configuration was read. This is an initial pre-start check on the lab VM, not a command to execute alongside an active production daemon. The supplied unit is a candidate adapted from the reference service; inspect vendor unit and overrides, and resolve conflicts before enabling it.
+Review validation output, including evidence that the configuration was read. This is an initial pre-start check on the fresh validation instance, not a command to execute alongside an active production daemon. The supplied unit is a candidate adapted from the reference service; inspect vendor unit and overrides, and resolve conflicts before enabling it.
 
 ```bash
 sudo systemctl enable --now ufdbguard.service
@@ -133,7 +135,7 @@ sudo systemctl enable --now squid.service
 sudo systemctl status squid.service --no-pager
 ```
 
-From an authorized client, test allowed and denied destinations through the explicit proxy. For AD authentication, use a domain client with a valid service ticket and Negotiate support. For the isolated IP-only lab, a request such as `curl -x http://proxy.example.test:3128 http://example.com/` should be checked against the filter logs. Replace the hostname with your own; also test an allowed destination, HTTPS CONNECT, authentication failure and an unauthorized client. HTTPS CONNECT domain filtering does not decrypt HTTPS URLs.
+From an authorized client, test allowed and denied destinations through the explicit proxy. For AD authentication, use a domain client with a valid service ticket and Negotiate support. For isolated IP-only acceptance testing, a request such as `curl -x http://proxy.example.test:3128 http://example.com/` should be checked against the filter logs. Replace the hostname with your own; also test an allowed destination, HTTPS CONNECT, authentication failure and an unauthorized client. HTTPS CONNECT domain filtering does not decrypt HTTPS URLs.
 
 ## 6. Install Proxy Manager
 
