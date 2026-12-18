@@ -9,6 +9,8 @@ import secrets
 import stat
 from pathlib import Path
 
+STAGING_PREFIX = ".proxy-bl-"
+
 MAX_SOURCE = 256 * 1024
 MAX_BINARY = 8 * MAX_SOURCE
 OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -37,7 +39,7 @@ def read_regular(directory_fd, name, limit):
 
 
 def stage(directory_fd, content):
-    name = ".proxy-bl-" + secrets.token_hex(16)
+    name = STAGING_PREFIX + secrets.token_hex(16)
     fd = os.open(name,
                  os.O_WRONLY | os.O_CREAT | os.O_EXCL |
                  os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -89,6 +91,21 @@ def set_owner_mode(directory_fd, name, uid, gid, mode):
         os.close(fd)
 
 
+def _cleanup_staged(directory_fd, staged):
+    """Attempt each known temporary name, preserving the first cleanup error."""
+    error = None
+    for name in staged:
+        try:
+            os.unlink(name, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            if error is None:
+                error = exc
+    if error is not None:
+        raise error
+
+
 def publish_pair(directory, source_content, binary_content,
                  expected_source_sha256, uid, gid):
     """Troca sequencial com rollback. A dupla NAO e atomicamente indivisivel.
@@ -117,6 +134,9 @@ def publish_pair(directory, source_content, binary_content,
         old_binary, old_binary_stat = read_regular(directory_fd, "domains.ufdb", MAX_BINARY)
         if digest(old_source) != expected_source_sha256:
             raise ValueError("Conflito: domains mudou no servidor.")
+
+        if any(name.startswith(STAGING_PREFIX) for name in os.listdir(directory_fd)):
+            raise ValueError("Residuos de publicacao exigem recuperacao.")
 
         # Preparar quatro arquivos sem alterar os dois caminhos efetivos.
         next_source = stage(directory_fd, source_content)
@@ -176,13 +196,11 @@ def publish_pair(directory, source_content, binary_content,
             "compiled_sha256": digest(binary_content),
         }
     finally:
-        if not recovery_needed:
-            for name in staged:
-                try:
-                    os.unlink(name, dir_fd=directory_fd)
-                except FileNotFoundError:
-                    pass
-        os.close(directory_fd)
+        try:
+            if not recovery_needed:
+                _cleanup_staged(directory_fd, staged)
+        finally:
+            os.close(directory_fd)
 
 
 # ============================================================
@@ -529,18 +547,10 @@ def publish_local_pair(
 
         finally:
 
-            for temporary in staged:
-
-                try:
-                    os.unlink(
-                        temporary,
-                        dir_fd=directory_fd,
-                    )
-
-                except FileNotFoundError:
-                    pass
-
-            os.close(directory_fd)
+            try:
+                _cleanup_staged(directory_fd, staged)
+            finally:
+                os.close(directory_fd)
 
     finally:
         os.close(root_fd)

@@ -75,10 +75,20 @@ def read_checked(
         return content
 
 
-def read_pending(state_fd, operation_id):
+def read_pending(state_fd, operation_id, *, backup_name="pending"):
+
+    if (
+        not isinstance(operation_id, str)
+        or not re.fullmatch(r"[a-f0-9]{32}", operation_id)
+        or backup_name not in (
+            "pending", "deleted-" + operation_id,
+            "cancelled-" + operation_id,
+        )
+    ):
+        raise ValueError("Identificador de backup invalido.")
 
     pending_fd = os.open(
-        "pending",
+        backup_name,
         deletion.DIR_FLAGS,
         dir_fd=state_fd,
     )
@@ -389,10 +399,28 @@ def recover_delete(operation_id, *, confirm=False):
                     "Diretorio de estado inseguro."
                 )
 
+            if exists_at(state_fd, "clearing"):
+                raise RuntimeError("Finalizacao de atualizacao pendente.")
+
+            archives = [
+                outcome + "-" + operation_id
+                for outcome in ("deleted", "cancelled")
+                if exists_at(state_fd, outcome + "-" + operation_id)
+            ]
+            pending_exists = exists_at(state_fd, "pending")
+            if len(archives) > 1 or (pending_exists and archives):
+                raise RuntimeError("Estados de exclusao conflitantes.")
+
+            # An explicit retry may reconcile an already archived operation.
+            # Never bypass a different pending transaction.
+            reconciled = not pending_exists and bool(archives)
+            backup_name = archives[0] if reconciled else "pending"
+
             metadata, snapshot, pending_identity = (
                 read_pending(
                     state_fd,
                     operation_id,
+                    backup_name=backup_name,
                 )
             )
 
@@ -457,12 +485,13 @@ def recover_delete(operation_id, *, confirm=False):
                     outcome + "-" + operation_id
                 )
 
-                # Nunca substituir outro backup.
-
-                deletion.require_absent(
-                    state_fd,
-                    archive,
-                )
+                # Reconciliation is read-only except for fsync. Never repeat
+                # a deletion or infer success from the archive name alone.
+                if reconciled:
+                    if archive != backup_name or temporary_exists:
+                        raise RuntimeError("Estado arquivado divergente.")
+                else:
+                    deletion.require_absent(state_fd, archive)
 
                 if deletion.confirm_inactive(name) != evidence:
 
@@ -534,11 +563,16 @@ def recover_delete(operation_id, *, confirm=False):
                         "Estado final do daemon divergente."
                     )
 
+                # A previous interruption may have left the root rename or
+                # removal unsynchronized even if the path is absent now.
+                os.fsync(root_fd)
+
                 # Revalidar backup antes de liberar journal.
 
                 again = read_pending(
                     state_fd,
                     operation_id,
+                    backup_name=backup_name,
                 )
 
                 if again != (
@@ -550,12 +584,13 @@ def recover_delete(operation_id, *, confirm=False):
                         "Journal alterado."
                     )
 
-                deletion.rename_noreplace(
-                    state_fd,
-                    "pending",
-                    state_fd,
-                    archive,
-                )
+                if not reconciled:
+                    deletion.rename_noreplace(
+                        state_fd,
+                        "pending",
+                        state_fd,
+                        archive,
+                    )
 
                 os.fsync(state_fd)
 

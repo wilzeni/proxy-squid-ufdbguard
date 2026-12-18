@@ -17,19 +17,27 @@ If this account already exists, verify that it has no unrelated privileges. Insp
 sudo install -d -o root -g root -m 0755 /opt/debian-squid-ufdbguard/proxy-manager /opt/proxy-manager
 sudo cp -r proxy-manager/backend proxy-manager/frontend /opt/debian-squid-ufdbguard/proxy-manager/
 sudo install -o root -g root -m 0644 proxy-manager/requirements.txt /opt/debian-squid-ufdbguard/proxy-manager/requirements.txt
+sudo install -o root -g root -m 0644 proxy-manager/requirements-bootstrap.txt /opt/debian-squid-ufdbguard/proxy-manager/requirements-bootstrap.txt
 sudo chown -R root:root /opt/debian-squid-ufdbguard/proxy-manager
 sudo chmod -R u=rwX,go=rX /opt/debian-squid-ufdbguard/proxy-manager
 sudo python3 -m venv /opt/proxy-manager/venv
-sudo /opt/proxy-manager/venv/bin/python -m pip install -r proxy-manager/requirements.txt
+sudo /opt/proxy-manager/venv/bin/python -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+  --index-url https://pypi.org/simple -r /opt/debian-squid-ufdbguard/proxy-manager/requirements-bootstrap.txt
+sudo /opt/proxy-manager/venv/bin/python -m pip install --only-binary=:all: \
+  --index-url https://pypi.org/simple -r /opt/debian-squid-ufdbguard/proxy-manager/requirements.txt
 sudo /opt/proxy-manager/venv/bin/python -m pip check
 ```
 
-Install all 18 administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
+The bootstrap manifest updates the packaging tools inside the new virtual environment only. Do not continue if hash verification or dependency installation fails. The runtime requirements are still version ranges; audit the resolved environment before enabling services. Do not change the system Python or apply this procedure to a running installation.
+
+Install all administrative Python files as root-owned files. The service runs the entrypoints through `/usr/bin/python3`; helper imports resolve from the installed directory. Verify that no existing unrelated files will be overwritten.
 
 ```bash
 sudo install -o root -g root -m 0644 proxy-manager/admin/*.py /usr/local/sbin/
 sudo install -d -o root -g web-admin -m 0750 /etc/proxy-manager /var/lib/proxy-manager
 ```
+
+For the root-only transaction recovery command, see [administrative blacklist recovery](blacklist-recovery.md). Do not grant access to the web account.
 
 ## 2. Create credentials and render deployment files
 
@@ -44,22 +52,18 @@ sudo /usr/bin/python3 -I -B proxy-manager/scripts/render-deployment.py \
   --hostname "$HOSTNAME_PUBLIC" --output "$PRIVATE/rendered"
 ```
 
-Use a fresh target; the provisioner refuses existing output. Check that all three target files are absent before installation. If any exist, stop and handle migration or rotation separately.
+Use a fresh target; the provisioner refuses existing output. Check that both target files are absent before installation. If any exist, stop and handle migration or rotation separately.
 
 ```bash
 sudo test ! -e /etc/proxy-manager/admin.json
-sudo test ! -e /etc/proxy-manager/session.key
 sudo test ! -e /etc/proxy-manager/proxy-manager.env
 sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/admin.json" /etc/proxy-manager/admin.json
-sudo install -o root -g web-admin -m 0640 "$PRIVATE/auth-bundle/session.key" /etc/proxy-manager/session.key
 sudo install -o root -g web-admin -m 0640 "$PRIVATE/rendered/proxy-manager.env" /etc/proxy-manager/proxy-manager.env
 sudo -u web-admin test -r /etc/proxy-manager/admin.json
-sudo -u web-admin test -r /etc/proxy-manager/session.key
 sudo -u web-admin test ! -w /etc/proxy-manager/admin.json
-sudo -u web-admin test ! -w /etc/proxy-manager/session.key
 ```
 
-Do not print authentication file contents. Keep the generated directory private until deployment is verified; then securely manage or remove the staging copies according to local policy. Session signing material must not be shared between installations.
+Do not print authentication file contents. Keep the generated directory private until deployment is verified; then securely manage or remove the staging copies according to local policy. The current release does not generate or use a session signing key.
 
 ## 3. Runtime, logs and systemd
 
@@ -69,9 +73,11 @@ Install the runtime and persistent state directory definitions before activating
 sudo install -m 0644 -o root -g root proxy-manager/tmpfiles.d/proxy-manager.conf /etc/tmpfiles.d/proxy-manager.conf
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/proxy-manager.conf
 sudo cp -r "$PRIVATE/rendered/systemd/." /etc/systemd/system/
-sudo stat -c '%a %U:%G %n' /run/proxy-manager /var/lib/proxy-ufdb-admin
-# Expected: 750 root:web-admin (runtime), 700 root:web-admin (state).
+sudo stat -c '%a %U:%G %n' /run/proxy-manager /var/lib/proxy-ufdb-admin /var/lib/proxy-manager/auth-state
+# Expected: 750 root:web-admin (runtime), 700 root:web-admin (admin state), 700 web-admin:web-admin (auth-state).
 sudo test -d /var/lib/proxy-ufdb-admin
+sudo -u web-admin test -w /var/lib/proxy-manager/auth-state
+sudo -u web-admin test ! -w /var/lib/proxy-manager
 ```
 
 The Squid access log is read by the monitoring backend. Preserve its configured log format. Grant only required read access; verify the ACL survives rotation. Do not add web-admin to privileged groups. The reference log directory is traversable and the ufdbGuard helper obtains log access via the `ufdb` supplementary group.
@@ -121,8 +127,61 @@ sudo systemctl enable --now nginx.service
 sudo systemctl status nginx.service --no-pager
 ```
 
+### 4.1. Trust a private CA on Windows
+
+The management HTTPS certificate must be trusted by the administrator's browser before login. A certificate issued by an already trusted public or enterprise CA normally requires no additional client configuration, provided Nginx serves the necessary intermediate certificates and the certificate matches the configured hostname.
+
+For a private lab CA that is not already trusted, configure trust on the Windows administration workstation before using Proxy Manager. This is for the management web interface; it does not enable TLS interception by Squid or require installing this CA on every proxy client.
+
+1. Configure DNS for the chosen management hostname. For an isolated lab without DNS, an authorized administrator may temporarily map the hostname to the lab server IP in `%SystemRoot%\System32\drivers\etc\hosts`. Use the configured hostname, not the raw IP, unless the server certificate explicitly includes that IP. Remove temporary mappings after the lab.
+2. Obtain only the **public root CA certificate** (for example, `ca.crt`) from the administrator who provisioned the deployment, using a trusted transfer channel. Verify its subject, validity, CA basic constraints and SHA-256 file hash against the independently verified original. Never copy or publish the CA private key or the server private key.
+
+   On the trusted provisioning host, calculate the hash of the original public CA file:
+
+   ```bash
+   sha256sum ca.crt
+   ```
+
+   On Windows, open PowerShell as the same user who runs the browser, change to the folder containing the transferred public CA certificate, and compare:
+
+   ```powershell
+   Get-FileHash -Path .\ca.crt -Algorithm SHA256
+   ```
+
+   Stop if the hashes differ or the CA identity cannot be independently confirmed.
+
+3. With authorization under the workstation's security policy, import the verified root CA into the current user's Trusted Root Certification Authorities store. Prefer an isolated lab workstation for temporary trust. Check whether the exact CA is already present before adding it; approve the Windows trust prompt only after confirming its identity.
+
+   ```powershell
+   certutil.exe -user -addstore Root .\ca.crt
+   ```
+
+   Record the certificate's exact thumbprint and whether this procedure added it. The `-user` option selects the user store instead of the machine-wide store. See [Microsoft certutil documentation](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil).
+
+4. Reopen the browser and access the configured HTTPS hostname. Confirm successful certificate validation and the login page before entering credentials. If `NET::ERR_CERT_AUTHORITY_INVALID` persists, verify hostname resolution, the presented certificate and its issuing chain, validity and browser/enterprise trust policy. Do not bypass certificate warnings, disable HSTS, use `curl -k`, or weaken the application's HTTPS protections.
+
+5. After the lab, if you added the temporary CA in step 3 and it is no longer needed, remove only that exact certificate from the current user's store. Replace `CA_THUMBPRINT` with the recorded thumbprint:
+
+   ```powershell
+   certutil.exe -user -delstore Root CA_THUMBPRINT
+   ```
+
+   A trusted root is not restricted to the management hostname by this import. Do not remove pre-existing or organization-managed certificates. For production, use an already trusted internal or public CA or distribute approved enterprise trust through the organization's managed process.
+
+### 4.2. Browser and functional verification
+
 Open the configured HTTPS URL in a browser. Test the correct administrator credentials and a rejected password, logout, session invalidation, dashboard metrics, and read-only views. Test save and apply separately and verify that invalid configuration is rejected. Create, edit and delete fictional categories in the lab, validate compiled files, and verify that configured-category deletion is rejected; remove all references and the category declaration through an administrator-managed configuration change outside the panel, validate and apply successfully before deleting a now-unconfigured category. The validator requires at least one configured category; the panel cannot remove the example category declaration or the last category in this release. Use a snapshot and verify service integrity after each test. Reboot and check runtime directory and socket permissions, bootstrap evidence and filtering again. Test fail-closed behavior on the lab only; verify recovery after the filter returns (see troubleshooting). Never weaken origin or cookie validation to make a test pass.
 
 ## 5. Operational notes
 
 The generic example uses no directory user-list scripts. The ufdbGuard validation code has a reference Kerberos cache path; a missing cache is not needed for the example but directory-backed policies must be provisioned and validated separately. Keep service sandboxing intact. Review [security](security.md) and [troubleshooting](troubleshooting.md).
+
+## Configuration rollback
+
+A successful configuration save preserves one previous version per service in a root-owned 0700 state directory. The rollback operation validates the current and previous SHA-256 hashes and the restored configuration. Restoring consumes the backup and writes the file without reloading the daemon. Review the restored file and use **Apply current file** to request a separate reload. Direct edits outside the panel may invalidate the available backup. This is not a substitute for independent system backups.
+
+## Authentication migration and audit
+
+The fresh-install procedure above is not an in-place upgrade. Existing v1.0.0 installations must retain their root-owned `admin.json` and use a separately reviewed migration with backups and a maintenance window. All old signed sessions are rejected by the new session store. Rotate the legacy signing key before any possible downgrade to the old authentication implementation, so old cookies cannot become valid again. Do not copy session databases between installations. Do not delete administrative rollback or blacklist transaction state.
+
+The new backend stores opaque session digests in `/var/lib/proxy-manager/auth-state/sessions.sqlite3`. It logs structured request-level events through journald; view them with `sudo journalctl -u proxy-manager.service -o cat | grep PROXY_AUDIT`. The events do not prove daemon reload success and are not tamper-proof. Verify journal retention and permissions locally.

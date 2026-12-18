@@ -24,7 +24,22 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 
-ReadWritePaths=/var/lib/proxy-manager
+UMask=0077
+Environment=FORWARDED_ALLOW_IPS=127.0.0.1
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/proxy-manager/auth-state
 
 [Install]
 WantedBy=multi-user.target

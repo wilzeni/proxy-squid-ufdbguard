@@ -491,6 +491,7 @@ const squidConfigApply =
 // ESTADO DO EDITOR
 // ============================================================
 
+let configRollbackBusy = false;
 let squidConfigPending = null;
 let squidConfigOriginal = null;
 let squidConfigOriginalSha256 = null;
@@ -529,8 +530,7 @@ function updateSquidControlState() {
 
     const retryReload =
         !staged &&
-        squidConfigPendingApplySha256 !== null &&
-        squidConfigPendingApplySha256 === squidConfigOriginalSha256;
+        squidConfigOriginalSha256 !== null;
 
     squidConfigToggle.disabled = squidConfigOperationPending;
     squidConfigEdit.disabled = busy || squidConfigEditing || !canEdit;
@@ -556,11 +556,14 @@ function updateSquidControlState() {
 
     squidConfigApply.textContent = staged
         ? "Gravar e recarregar Squid"
-        : "Recarregar Squid";
+        : "Aplicar arquivo atual";
 
     squidConfigApply.title = staged
         ? "Gravar o arquivo e solicitar reload após confirmação"
-        : "Tentar novamente o reload da versão gravada";
+        : "Aplicar somente a configuração gravada no disco";
+
+    document.getElementById("squid-config-rollback").disabled =
+        configRollbackBusy || busy || squidConfigEditing || !canEdit || staged;
 }
 
 
@@ -905,6 +908,29 @@ squidConfigCancel.addEventListener("click", () => {
 // CLIENTE HTTP ADMINISTRATIVO
 // ============================================================
 
+// Only the exact negative contract proves this request never acquired the lock.
+function isConfirmedAdminBusy(status, data) {
+    const negative = ["ok", "operation_started", "status_uncertain", "recovery_required",
+        "retry_allowed", "saved", "created", "deleted", "restored", "applied",
+        "reload_requested", "reload_executed"];
+    return status === 503 && data !== null && typeof data === "object" &&
+        !Array.isArray(data) && Object.keys(data).length === negative.length + 2 &&
+        data.lock_busy === true && data.error === "Bloqueio administrativo ocupado; operacao nao iniciada." &&
+        negative.every(field => Object.hasOwn(data, field) && data[field] === false);
+}
+
+function assertAdminReply(status, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.ok !== "boolean") {
+        throw new Error("Resposta administrativa inválida. Verifique o servidor antes de repetir.");
+    }
+    if (Object.hasOwn(data, "lock_busy") && !isConfirmedAdminBusy(status, data)) {
+        throw new Error("Resultado administrativo inconsistente. Verifique o servidor antes de repetir.");
+    }
+    if (data.status_uncertain || data.recovery_required) {
+        throw new Error("Resultado não confirmado ou recuperação necessária. Verifique o servidor antes de repetir.");
+    }
+}
+
 async function postSquidAdmin(url, payload) {
     const response = await fetch(url, {
         method: "POST",
@@ -927,6 +953,8 @@ async function postSquidAdmin(url, payload) {
             `Resposta inválida do servidor (HTTP ${response.status}).`
         );
     }
+
+    assertAdminReply(response.status, result);
 
     if (
         !response.ok ||
@@ -1001,8 +1029,7 @@ squidConfigApply.addEventListener("click", async () => {
 
     const retryReload =
         !staged &&
-        squidConfigPendingApplySha256 !== null &&
-        squidConfigPendingApplySha256 === squidConfigOriginalSha256;
+        squidConfigOriginalSha256 !== null;
 
     if (
         squidConfigOperationPending ||
@@ -1017,9 +1044,8 @@ squidConfigApply.addEventListener("click", async () => {
         staged
             ? "Gravar a configuração em /etc/squid/squid.conf e recarregar " +
               "o Squid? A sintaxe será validada antes de gravar. " +
-              "Não será criado backup automático."
-            : "Solicitar novamente o reload do Squid para a " +
-              "configuração já gravada?"
+              "A versão anterior será preservada se houver alteração."
+            : "Aplicar a configuração atual do disco ao Squid?"
     );
 
     if (!confirmed) {
@@ -1088,6 +1114,8 @@ squidConfigApply.addEventListener("click", async () => {
                 squidConfigMeta.dataset.readonlyLabel;
         }
 
+        squidConfigPendingApplySha256 = squidConfigOriginalSha256;
+
         // Segunda etapa: aplicar a configuracao gravada.
         squidConfigStatus.textContent =
             "Arquivo gravado. Solicitando reload do Squid...";
@@ -1121,7 +1149,11 @@ squidConfigApply.addEventListener("click", async () => {
             error
         );
 
-        if (diskSaved || retryReload) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            squidConfigStatus.textContent = diskSaved || retryReload
+                ? "Bloqueio administrativo ocupado. Reload não iniciado nesta solicitação. Verifique o estado antes de tentar novamente."
+                : "Bloqueio administrativo ocupado. Gravação não iniciada. Rascunho preservado; confira a versão antes de repetir.";
+        } else if (diskSaved || retryReload) {
             squidConfigStatus.textContent =
                 "O arquivo foi gravado, mas o reload não foi confirmado: " +
                 `${error.message}. Verifique o Squid antes de repetir.`;
@@ -1138,8 +1170,8 @@ squidConfigApply.addEventListener("click", async () => {
 
         } else if (error.httpStatus === 503) {
             squidConfigStatus.textContent =
-                "Operação administrativa desabilitada (HTTP 503). " +
-                "Rascunho preservado.";
+                "Operação indisponível (HTTP 503). " +
+                "Rascunho preservado; verifique o estado antes de repetir.";
 
         } else {
             squidConfigStatus.textContent =
@@ -1337,7 +1369,7 @@ async function loadUfdbConfig() {
 // ============================================================
 
 ufdbConfigToggle.addEventListener("click", () => {
-    if (ufdbConfigPending) {
+    if (ufdbConfigPending || ufdbConfigOperationPending) {
         return;
     }
 
@@ -1422,8 +1454,7 @@ function updateUfdbApplyControls() {
 
     const retryReload =
         !staged &&
-        ufdbConfigPendingApplySha256 !== null &&
-        ufdbConfigPendingApplySha256 === ufdbConfigOriginalSha256;
+        ufdbConfigOriginalSha256 !== null;
 
     ufdbConfigApply.style.display =
         staged || retryReload ? "" : "none";
@@ -1436,11 +1467,15 @@ function updateUfdbApplyControls() {
 
     ufdbConfigApply.textContent = staged
         ? "Gravar e recarregar ufdbGuard"
-        : "Repetir reload ufdbGuard";
+        : "Aplicar arquivo atual";
 
     ufdbConfigApply.title = staged
         ? "Validar, gravar e recarregar o ufdbGuard"
-        : "Repetir somente o reload da configuração gravada";
+        : "Aplicar somente a configuração gravada no disco";
+
+    document.getElementById("ufdb-config-rollback").disabled =
+        configRollbackBusy || ufdbConfigOperationPending || ufdbConfigPending !== null ||
+        ufdbConfigEditing || ufdbConfigOriginalSha256 === null || staged;
 }
 
 
@@ -1699,6 +1734,8 @@ async function postUfdbConfigAdmin(endpoint, payload) {
         );
     }
 
+    assertAdminReply(response.status, result);
+
     if (!response.ok || result.ok !== true) {
         const message =
             result.validation?.errors?.[0] ||
@@ -1728,8 +1765,7 @@ ufdbConfigApply.addEventListener("click", async () => {
 
     const retryReload =
         !staged &&
-        ufdbConfigPendingApplySha256 !== null &&
-        ufdbConfigPendingApplySha256 === ufdbConfigOriginalSha256;
+        ufdbConfigOriginalSha256 !== null;
 
     if (
         ufdbConfigOperationPending ||
@@ -1746,9 +1782,8 @@ ufdbConfigApply.addEventListener("click", async () => {
               "/usr/local/ufdbguard/etc/ufdbGuard.conf " +
               "e recarregar o ufdbGuard? " +
               "A configuração será validada antes da gravação. " +
-              "Não será criado backup automático."
-            : "Solicitar novamente o reload da configuração " +
-              "do ufdbGuard que já foi gravada?"
+              "A versão anterior será preservada se houver alteração."
+            : "Aplicar a configuração atual do disco ao ufdbGuard?"
     );
 
     if (!confirmed) {
@@ -1811,6 +1846,7 @@ ufdbConfigApply.addEventListener("click", async () => {
                 "Somente leitura";
         }
 
+        ufdbConfigPendingApplySha256 = ufdbConfigOriginalSha256;
         ufdbConfigStatus.textContent =
             "Configuração gravada. Solicitando reload do ufdbGuard...";
 
@@ -1839,7 +1875,11 @@ ufdbConfigApply.addEventListener("click", async () => {
             error
         );
 
-        if (diskSaved || retryReload) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            ufdbConfigStatus.textContent = diskSaved || retryReload
+                ? "Bloqueio administrativo ocupado. Reload não iniciado nesta solicitação. Verifique o estado antes de tentar novamente."
+                : "Bloqueio administrativo ocupado. Gravação não iniciada. Rascunho preservado; confira a versão antes de repetir.";
+        } else if (diskSaved || retryReload) {
             ufdbConfigStatus.textContent =
                 "O arquivo foi gravado, mas o reload não foi " +
                 `confirmado: ${error.message} ` +
@@ -1877,3 +1917,102 @@ ufdbConfigApply.addEventListener("click", async () => {
 });
 
 updateUfdbDraftControls();
+
+
+// Single-level rollback. The server, not this UI, authorizes the operation.
+function rollbackDialog(message, available) {
+    const dialog = document.getElementById("config-rollback-dialog");
+    document.getElementById("config-rollback-message").textContent = message;
+    document.getElementById("config-rollback-confirm").disabled = !available;
+    dialog.returnValue = "cancel";
+    return new Promise((resolve, reject) => {
+        const closed = () => resolve(available && dialog.returnValue === "restore");
+        dialog.addEventListener("close", closed, {once: true});
+        try {
+            dialog.showModal();
+        } catch (error) {
+            dialog.removeEventListener("close", closed);
+            reject(error);
+        }
+    });
+}
+
+async function runConfigRollback(service) {
+    const squid = service === "squid";
+    const button = document.getElementById(`${squid ? "squid" : "ufdb"}-config-rollback`);
+    if (configRollbackBusy || button.disabled) return;
+    const panel = squid ? squidConfigPanel : ufdbConfigPanel;
+    if (panel.hidden) return;
+    const currentHash = squid ? squidConfigOriginalSha256 : ufdbConfigOriginalSha256;
+    if (!/^[a-f0-9]{64}$/.test(currentHash || "")) return;
+    const status = squid ? squidConfigStatus : ufdbConfigStatus;
+    const post = squid ? postSquidAdmin : postUfdbConfigAdmin;
+    const load = squid ? loadSquidConfig : loadUfdbConfig;
+    const label = squid ? "squid.conf" : "ufdbGuard.conf";
+    const url = `/api/${service}/config/rollback`;
+    const sync = () => { updateSquidControlState(); updateUfdbDraftControls(); };
+    configRollbackBusy = true;
+    if (squid) squidConfigOperationPending = true;
+    else ufdbConfigOperationPending = true;
+    sync();
+    let submitted = false;
+    try {
+        status.textContent = "Consultando backup anterior...";
+        const state = await post(`${url}/status`, {});
+        if (state.sha256 !== currentHash) {
+            await load();
+            status.textContent = "O arquivo mudou no servidor. Revise a configuração e tente novamente.";
+            return;
+        }
+        if (state.available !== true) {
+            await rollbackDialog(`Nenhum backup anterior disponível para ${label}.`, false);
+            status.textContent = "Nenhum backup disponível para a configuração atual.";
+            return;
+        }
+        if (!/^[a-f0-9]{64}$/.test(state.previous_sha256 || "")) {
+            throw new Error("Hash do backup inválido.");
+        }
+        if (!await rollbackDialog(`Restaurar a versão anterior de ${label}? SHA-256 do backup: ${state.previous_sha256.slice(0, 12)}…`, true)) {
+            status.textContent = "Restauração cancelada. Nenhuma alteração solicitada.";
+            return;
+        }
+        submitted = true;
+        status.textContent = "Validando e restaurando o arquivo anterior...";
+        const result = await post(url, {
+            expected_sha256: currentHash,
+            previous_sha256: state.previous_sha256,
+            confirm: true
+        });
+        if (result.restored !== true || result.saved !== true || result.applied !== false || result.sha256 !== state.previous_sha256) {
+            throw new Error("Resposta de restauração inconclusiva.");
+        }
+        await load();
+        const loaded = squid ? squidConfigOriginalSha256 : ufdbConfigOriginalSha256;
+        if (loaded !== result.sha256) {
+            throw new Error("Restauração respondida, mas a leitura do arquivo não foi confirmada.");
+        }
+        if (squid) squidConfigPendingApplySha256 = loaded;
+        else ufdbConfigPendingApplySha256 = loaded;
+        status.textContent = "Arquivo anterior restaurado. Nenhum reload solicitado. Revise o conteúdo e clique em Aplicar arquivo atual.";
+    } catch (error) {
+        if (isConfirmedAdminBusy(error.httpStatus, error.result)) {
+            status.textContent = "Bloqueio administrativo ocupado. " +
+                (submitted ? "Restauração não iniciada." : "Consulta não iniciada.") +
+                " Confira o estado antes de repetir.";
+        } else if (submitted) {
+            // An HTTP failure can occur after the disk commit. Never retry automatically.
+            await load();
+            status.textContent = `Restauração não confirmada: ${error.message} Confira o arquivo e o serviço antes de repetir.`;
+        } else {
+            status.textContent = `Não foi possível consultar o rollback: ${error.message}`;
+        }
+    } finally {
+        if (squid) squidConfigOperationPending = false;
+        else ufdbConfigOperationPending = false;
+        configRollbackBusy = false;
+        sync();
+    }
+}
+
+document.getElementById("squid-config-rollback").addEventListener("click", () => void runConfigRollback("squid"));
+document.getElementById("ufdb-config-rollback").addEventListener("click", () => void runConfigRollback("ufdbguard"));

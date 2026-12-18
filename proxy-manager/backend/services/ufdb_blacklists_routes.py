@@ -13,6 +13,8 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 
+from backend.services.admin_contract import lock_busy_contract
+
 from backend.services.squid_admin_routes import (
     InvalidAdminPayload,
     authorize_admin_request,
@@ -236,6 +238,10 @@ def validate_blacklist_content(content, *, allow_empty=False):
 
 
 def administrative_result(result, mode, name):
+
+    busy = lock_busy_contract(result)
+    if busy is not None:
+        return json_result(*busy)
 
     if (
         result.get("status_uncertain")
@@ -716,6 +722,10 @@ async def api_delete_ufdb_blacklist(
             status_uncertain=True,
             retry_allowed=False,
         )
+
+    busy = lock_busy_contract(result)
+    if busy is not None:
+        return json_result(*busy)
 
     if (
         result.get("status_uncertain")

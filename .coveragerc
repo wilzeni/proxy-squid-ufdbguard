@@ -1,0 +1,13 @@
+# Coverage baseline reviewed in CI #17; consolidated thresholds are enforced by CI.
+[run]
+branch = True
+parallel = True
+relative_files = True
+concurrency = multiprocessing, thread
+source =
+    proxy-manager/admin
+    proxy-manager/backend
+
+[report]
+precision = 2
+show_missing = True

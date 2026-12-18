@@ -1,0 +1,197 @@
+name: CI
+run-name: 'CI #${{ github.run_number }} — Regression and compatibility'
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Source and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tool versions
+        run: |
+          python3 --version
+          node --version
+      - name: Check Python and JavaScript syntax
+        run: python3 scripts/check-source.py
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Test rollback frontend state
+        run: node tests/test_rollback_frontend.cjs proxy-manager/frontend/js/app.js
+      - name: Test administrative frontend contracts
+        run: node tests/test_admin_frontend.cjs proxy-manager/frontend/js/app.js proxy-manager/frontend/js/ufdb-blacklists.js
+      - name: Test rollback with root-owned temporary fixtures
+        run: sudo -- /usr/bin/python3 -m unittest discover -s tests/privileged -v
+      - name: Install API test dependencies
+        run: |
+          set -euo pipefail
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          python3 -m venv "$RUNNER_TEMP/proxy-ci-venv"
+          PY="$RUNNER_TEMP/proxy-ci-venv/bin/python"
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r tests/requirements.txt
+          "$PY" -m pip check
+          "$PY" -m pip show pip setuptools | grep -E '^(Name|Version):'
+      - name: Test authentication, sessions, audit and rollback API
+        env:
+          PROXY_MANAGER_HOSTNAME: proxy.example.test
+        run: |
+          "$RUNNER_TEMP/proxy-ci-venv/bin/python" -m unittest discover -s tests/integration -v
+      - name: Ensure Nginx is available on the disposable runner
+        run: |
+          if ! command -v nginx >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: Test isolated HTTPS reverse proxy
+        run: python3 tests/http/test_nginx.py
+      - name: Measure consolidated Python coverage
+        env:
+          PROXY_MANAGER_HOSTNAME: proxy.example.test
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/proxy-ci-venv/bin/python"
+          "$PY" -m pip install --disable-pip-version-check --only-binary=:all: 'coverage==7.18.0'
+          "$PY" -m coverage --version
+          REPORT="$RUNNER_TEMP/proxy-coverage"
+          mkdir -m 700 "$REPORT"
+          export COVERAGE_FILE="$REPORT/.coverage"
+          export COVERAGE_RCFILE="$PWD/.coveragerc"
+
+          # Retain the independent, uninstrumented regression checks above.
+          timeout 180s "$PY" -m coverage run -m unittest discover -s tests -q 2>&1 | tee "$REPORT/unit.log"
+          grep -Fxq OK "$REPORT/unit.log"
+          sudo -- /usr/bin/env COVERAGE_FILE="$COVERAGE_FILE" COVERAGE_RCFILE="$COVERAGE_RCFILE" \
+            timeout 180s "$PY" -m coverage run -m unittest discover -s tests/privileged -q 2>&1 | tee "$REPORT/privileged.log"
+          grep -Fxq OK "$REPORT/privileged.log"
+          sudo -- chown "$(id -u):$(id -g)" "$COVERAGE_FILE".*
+          timeout 180s "$PY" -m coverage run -m unittest discover -s tests/integration -q 2>&1 | tee "$REPORT/integration.log"
+          grep -Fxq OK "$REPORT/integration.log"
+
+          "$PY" -m coverage combine --keep
+          mapfile -t SOURCES < <(find proxy-manager/admin proxy-manager/backend -type f -name '*.py' | sort)
+          test "${#SOURCES[@]}" -gt 0
+          printf 'Coverage source files: %s\n' "${#SOURCES[@]}"
+          "$PY" -m coverage report -m "${SOURCES[@]}"
+          "$PY" -m coverage json -o "$REPORT/coverage.json" "${SOURCES[@]}"
+          "$PY" -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))["totals"], indent=2))' "$REPORT/coverage.json"
+
+          # Floors rounded down from the consolidated CI #17 baseline (60.56/63.35/52.93).
+          # Do not apply these thresholds to a single suite or to a partial local report.
+          "$PY" - "$REPORT/coverage.json" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if report["meta"]["branch_coverage"] is not True:
+              sys.exit("FAIL: branch coverage is required")
+          totals = report["totals"]
+          checks = (
+              ("combined", "percent_covered", 60.0),
+              ("statements", "percent_statements_covered", 63.0),
+              ("branches", "percent_branches_covered", 52.0),
+          )
+          failed = False
+          for label, field, minimum in checks:
+              actual = totals[field]
+              passed = isinstance(actual, (int, float)) and not isinstance(actual, bool) and minimum <= actual <= 100
+              print(f"{'PASS' if passed else 'FAIL'} coverage {label}: {actual}% (minimum {minimum:.2f}%)")
+              failed |= not passed
+          sys.exit(1 if failed else 0)
+          PYTHON
+
+  debian12:
+    name: Debian 12 target compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run regression in a disposable Debian 12 container
+        shell: bash
+        run: |
+          set -euo pipefail
+          SNAPSHOT=$(mktemp -d "$RUNNER_TEMP/proxy-debian12.XXXXXXXX")
+          trap 'rm -rf -- "$SNAPSHOT"' EXIT
+          git archive HEAD | tar -xf - -C "$SNAPSHOT"
+          docker run --rm --init -i \
+            --mount "type=bind,src=$SNAPSHOT,dst=/source,readonly" \
+            debian:12-slim /bin/bash -s <<'CONTAINER'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          export PYTHONDONTWRITEBYTECODE=1
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          # Do not start packaged daemons during installation.
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod 0755 /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates python3 python3-venv nodejs nginx openssl acl
+          . /etc/os-release
+          test "$ID" = debian && test "$VERSION_ID" = 12
+          python3 --version
+          node --version
+          nginx -v
+          openssl version
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 11)'
+          node -e 'if (process.versions.node.split(".")[0] !== "18") process.exit(1)'
+
+          # Root fixtures use a separate root-owned copy, never the user tree.
+          mkdir -p /work/root-source /work/user-source
+          cp -a /source/. /work/root-source/
+          chown -R root:root /work/root-source
+          cd /work/root-source
+          timeout 180s python3 -m unittest discover -s tests/privileged -q 2>&1 | tee /tmp/proxy-privileged.log
+          grep -Fxq OK /tmp/proxy-privileged.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-privileged.log)
+          test "$count" -ge 89
+          echo "PASS Debian 12 privileged: $count"
+
+          useradd --create-home --shell /bin/bash ci-test
+          cp -a /source/. /work/user-source/
+          chown -R ci-test:ci-test /work/user-source
+          runuser -u ci-test -- /bin/bash -s <<'USER_TESTS'
+          set -euo pipefail
+          export PROXY_MANAGER_HOSTNAME=proxy.example.test
+          test "$(id -u)" -ne 0
+          cd /work/user-source
+          python3 scripts/check-source.py
+          timeout 180s python3 -m unittest discover -s tests -q 2>&1 | tee /tmp/proxy-unit.log
+          grep -Fxq OK /tmp/proxy-unit.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-unit.log)
+          test "$count" -ge 281
+          echo "PASS Debian 12 unit: $count"
+          node tests/test_rollback_frontend.cjs proxy-manager/frontend/js/app.js
+          node tests/test_admin_frontend.cjs proxy-manager/frontend/js/app.js proxy-manager/frontend/js/ufdb-blacklists.js
+          python3 -m venv "$HOME/proxy-test-venv"
+          PY="$HOME/proxy-test-venv/bin/python"
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r tests/requirements.txt
+          "$PY" -m pip check
+          "$PY" -m pip show pip setuptools | grep -E '^(Name|Version):'
+          timeout 180s "$PY" -m unittest discover -s tests/integration -q 2>&1 | tee /tmp/proxy-api.log
+          grep -Fxq OK /tmp/proxy-api.log
+          count=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' /tmp/proxy-api.log)
+          test "$count" -ge 40
+          echo "PASS Debian 12 API: $count"
+          timeout 90s python3 tests/http/test_nginx.py
+          echo 'PASS Debian 12 target compatibility'
+          USER_TESTS
+          CONTAINER

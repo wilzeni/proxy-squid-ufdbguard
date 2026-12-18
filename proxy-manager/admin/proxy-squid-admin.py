@@ -26,6 +26,8 @@ import subprocess
 import tempfile
 
 from pathlib import Path
+from proxy_config_rollback import RollbackStore
+from proxy_admin_lock import LockBusyError, lock_busy_result
 
 
 # ============================================================
@@ -40,7 +42,8 @@ SQUID_BINARY = "/usr/sbin/squid"
 SQUID_CONF = Path("/etc/squid/squid.conf")
 
 TEMP_ROOT = Path("/run/proxy-squid-admin")
-LOCK_FILE = TEMP_ROOT / "save.lock"
+LOCK_FILE = Path("/var/lib/proxy-squid-admin/save.lock")
+ROLLBACK = RollbackStore("/var/lib/proxy-squid-admin")
 
 MAX_CONFIG_SIZE = 256 * 1024
 MAX_REQUEST_SIZE = MAX_CONFIG_SIZE * 2
@@ -108,14 +111,14 @@ def read_current_config():
 
     fd = os.open(
         SQUID_CONF,
-        os.O_RDONLY | os.O_NOFOLLOW,
+        os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
     )
 
     with os.fdopen(fd, "rb") as file:
 
         info = os.fstat(file.fileno())
 
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(
                 "O squid.conf nao e um arquivo regular."
             )
@@ -130,14 +133,20 @@ def read_current_config():
                 "Permissoes inesperadas do squid.conf."
             )
 
+        if info.st_size > MAX_CONFIG_SIZE:
+            raise ValueError("O squid.conf excede o limite permitido.")
+
         content = file.read(MAX_CONFIG_SIZE + 1)
+        after = os.fstat(file.fileno())
+        current = os.stat(SQUID_CONF, follow_symlinks=False)
 
-    if len(content) > MAX_CONFIG_SIZE:
-        raise ValueError(
-            "O squid.conf excede o limite permitido."
-        )
+        if len(content) > MAX_CONFIG_SIZE or len(content) != after.st_size:
+            raise ValueError("Leitura incompleta ou arquivo muito grande.")
 
-    return content, info
+        if not same_file_version(info, after) or not same_file_version(after, current):
+            raise ValueError("O squid.conf mudou durante a leitura.")
+
+    return content, after
 
 
 def validate_content_type(content):
@@ -171,24 +180,9 @@ def validate_content_type(content):
 
 
 def acquire_lock():
-    """
-    Abre o arquivo de bloqueio usado por save e apply.
-    """
-
-    fd = os.open(
-        LOCK_FILE,
-        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-        0o600,
-    )
-
-    lock = os.fdopen(fd, "rb+")
-
-    fcntl.flock(
-        lock.fileno(),
-        fcntl.LOCK_EX,
-    )
-
-    return lock
+    """Acquire the common Squid administrative lock."""
+    from proxy_admin_lock import acquire_admin_lock
+    return acquire_admin_lock(LOCK_FILE)
 
 
 # ============================================================
@@ -335,7 +329,7 @@ def validate_config(content):
 # GRAVACAO
 # ============================================================
 
-def save_config(content, expected_sha256):
+def save_config(content, expected_sha256, *, rollback_sha256=None):
     """
     Valida e substitui o squid.conf.
     """
@@ -351,7 +345,7 @@ def save_config(content, expected_sha256):
         }
 
     try:
-        new_content = validate_content_type(content)
+        new_content = validate_content_type(content) if rollback_sha256 is None else None
 
     except (ValueError, UnicodeError) as error:
         return {
@@ -376,6 +370,13 @@ def save_config(content, expected_sha256):
                     "desde a ultima leitura."
                 ),
             }
+
+        if rollback_sha256 is not None:
+            try:
+                content = ROLLBACK.previous(original, rollback_sha256).decode("utf-8")
+                new_content = validate_content_type(content)
+            except (OSError, ValueError) as error:
+                return {"ok": False, "saved": False, "error": str(error)}
 
         if new_content == original:
             return {
@@ -459,6 +460,14 @@ def save_config(content, expected_sha256):
                     ),
                 }
 
+            # Commit intent before replacing the live configuration.
+            d = os.open(SQUID_CONF.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try: os.fsync(d)
+            finally: os.close(d)
+            intent = ROLLBACK.prepare(original, new_content, restoring=rollback_sha256 is not None)
+            after_intent, info = read_current_config()
+            if after_intent != original or not same_file_version(original_info, info):
+                return {"ok": False, "saved": False, "conflict": True, "error": "Configuracao mudou antes da substituicao."}
             os.replace(
                 temporary_path,
                 SQUID_CONF,
@@ -466,17 +475,20 @@ def save_config(content, expected_sha256):
 
             temporary_path = None
 
-            directory_fd = os.open(
-                SQUID_CONF.parent,
-                os.O_RDONLY | os.O_DIRECTORY,
-            )
-
             try:
-                os.fsync(directory_fd)
-
-            finally:
-                os.close(directory_fd)
-
+                directory_fd = os.open(
+                    SQUID_CONF.parent,
+                    os.O_RDONLY | os.O_DIRECTORY,
+                )
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                ROLLBACK.finish(intent, read_current_config()[0])
+            except (OSError, ValueError):
+                return {"ok": False, "saved": True, "applied": False,
+                        "status_uncertain": True, "sha256": calculate_hash(new_content),
+                        "error": "Gravacao realizada; estado final de rollback nao confirmado."}
             new_sha256 = calculate_hash(new_content)
 
             logger.info(
@@ -487,6 +499,7 @@ def save_config(content, expected_sha256):
             return {
                 "ok": True,
                 "saved": True,
+                "restored": rollback_sha256 is not None,
                 "applied": False,
                 "sha256": new_sha256,
                 "message": (
@@ -749,6 +762,13 @@ class AdminHandler(socketserver.StreamRequestHandler):
                     request.get("expected_sha256"),
                 )
 
+            elif action == "rollback_status" and set(request) == {"action"}:
+                with acquire_lock():
+                    response = ROLLBACK.status(read_current_config()[0])
+
+            elif action == "rollback" and set(request) == {"action", "expected_sha256", "previous_sha256"} and isinstance(request["previous_sha256"], str):
+                response = save_config(None, request["expected_sha256"], rollback_sha256=request["previous_sha256"])
+
             elif action == "apply":
                 response = apply_config(
                     request.get("expected_sha256")
@@ -761,6 +781,9 @@ class AdminHandler(socketserver.StreamRequestHandler):
                 }
 
             self.send_response(response)
+
+        except LockBusyError:
+            self.send_response(lock_busy_result())
 
         except (
             ValueError,
@@ -781,6 +804,8 @@ class AdminHandler(socketserver.StreamRequestHandler):
                 self.send_response({
                     "ok": False,
                     "error": "Erro interno do auxiliar.",
+                    "status_uncertain": True,
+                    "retry_allowed": False,
                 })
 
             except OSError:

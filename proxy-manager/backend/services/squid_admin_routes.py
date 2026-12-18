@@ -22,6 +22,8 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from backend.services.admin_contract import lock_busy_contract
+
 from backend.services.sessions import (
     SESSION_COOKIE_NAME,
     verify_session,
@@ -78,7 +80,7 @@ def json_response(data, status_code=200):
     return response
 
 
-def error_response(message, status_code):
+def error_response(message, status_code, **fields):
     """
     Padroniza as respostas de erro.
     """
@@ -87,6 +89,7 @@ def error_response(message, status_code):
         {
             "ok": False,
             "detail": message,
+            **fields,
         },
         status_code=status_code,
     )
@@ -222,6 +225,16 @@ def admin_result_response(result):
     resposta HTTP apropriada.
     """
 
+    busy = lock_busy_contract(result)
+    if busy is not None:
+        return json_response(*busy)
+
+    if result.get("recovery_required") is True:
+        return json_response({**result, "retry_allowed": False}, 503)
+
+    if result.get("status_uncertain") is True:
+        return json_response({**result, "retry_allowed": False}, 502)
+
     if result.get("ok") is True:
         return json_response(result, 200)
 
@@ -230,9 +243,6 @@ def admin_result_response(result):
 
     if result.get("validation") is not None:
         return json_response(result, 422)
-
-    if result.get("status_uncertain") is True:
-        return json_response(result, 502)
 
     return json_response(result, 400)
 
@@ -325,8 +335,10 @@ async def api_save_squid_config(request: Request):
     except SquidAdminError:
         return error_response(
             "Falha na comunicacao com o "
-            "auxiliar administrativo.",
+            "auxiliar administrativo. Verifique o estado antes de repetir.",
             502,
+            status_uncertain=True,
+            retry_allowed=False,
         )
 
     return admin_result_response(result)
@@ -393,6 +405,8 @@ async def api_apply_squid_config(request: Request):
             "Verifique o estado do Squid "
             "antes de tentar novamente.",
             502,
+            status_uncertain=True,
+            retry_allowed=False,
         )
 
     return admin_result_response(result)

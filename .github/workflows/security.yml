@@ -1,0 +1,291 @@
+name: Security
+run-name: 'Security #${{ github.run_number }} — Security analysis'
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scanning (source and history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan repository with pinned Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse --is-shallow-repository)" = false
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-secrets.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          VERSION=8.30.1
+          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${ARCHIVE}" \
+            -o "$WORK/$ARCHIVE"
+          printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
+            "$WORK/$ARCHIVE" | sha256sum -c
+          tar -xzf "$WORK/$ARCHIVE" -C "$WORK" gitleaks
+          TOOL="$WORK/gitleaks"
+          test "$($TOOL version)" = "$VERSION"
+          printf '[extend]\nuseDefault = true\n' > "$WORK/config.toml"
+          : > "$WORK/.gitleaksignore"
+          echo "Gitleaks version: $VERSION"
+
+          # Do not print scanner logs or raw reports, even when the scanner fails.
+          scan() {
+            local label=$1
+            shift
+            "$TOOL" "$@" --config "$WORK/config.toml" \
+              --gitleaks-ignore-path "$WORK/.gitleaksignore" --ignore-gitleaks-allow \
+              --redact=100 --no-banner --no-color --exit-code 23 \
+              --report-format json --report-path "$WORK/$label.json" \
+              > "$WORK/$label.log" 2>&1
+          }
+          expect_detection() {
+            local label=$1 rc=0
+            shift
+            scan "$label" "$@" || rc=$?
+            test "$rc" = 23 || { echo "FAIL: scanner positive control ($label, exit $rc)"; exit 1; }
+            python3 - "$WORK/$label.json" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as f:
+              findings = json.load(f)
+          assert isinstance(findings, list) and any(x.get('RuleID') == 'github-pat' for x in findings)
+          PYTHON
+            echo "PASS: scanner positive control ($label)"
+          }
+
+          # Generated synthetic token, never committed to the project or logged.
+          mkdir "$WORK/fixture" "$WORK/source"
+          git -C "$WORK/fixture" init -q
+          python3 - "$WORK/fixture/sample.txt" <<'PYTHON'
+          import secrets, string, sys
+          from pathlib import Path
+          token = 'gh' + 'p_' + ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+          Path(sys.argv[1]).write_text('TOKEN=' + token + '\n', encoding='utf-8')
+          PYTHON
+          git -C "$WORK/fixture" add sample.txt
+          git -C "$WORK/fixture" -c user.name=Fixture -c user.email=fixture@example.test \
+            -c commit.gpgsign=false commit -qm 'synthetic fixture'
+          expect_detection fixture-tree dir "$WORK/fixture/sample.txt"
+          git -C "$WORK/fixture" rm -q sample.txt
+          git -C "$WORK/fixture" -c user.name=Fixture -c user.email=fixture@example.test \
+            -c commit.gpgsign=false commit -qm 'remove synthetic fixture'
+          expect_detection fixture-history git --log-opts='--all --full-history -m HEAD' "$WORK/fixture"
+
+          # Scan committed files only, plus every fetched reachable ref and HEAD.
+          git archive HEAD | tar -xf - -C "$WORK/source"
+          git log --all --full-history -m HEAD --format=%H > "$WORK/history.txt"
+          test -s "$WORK/history.txt"
+          echo "Reachable history entries: $(wc -l < "$WORK/history.txt")"
+          failed=0
+          for label in tree history; do
+            rc=0
+            if [ "$label" = tree ]; then
+              scan "$label" dir "$WORK/source" || rc=$?
+            else
+              scan "$label" git --log-opts='--all --full-history -m HEAD' "$PWD" || rc=$?
+            fi
+            if [ "$rc" = 0 ]; then
+              echo "PASS: $label secret scan"
+            elif [ "$rc" = 23 ]; then
+              echo "FAIL: $label secret findings require review"
+              python3 - "$WORK/$label.json" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as f:
+              findings = json.load(f)
+          assert isinstance(findings, list) and findings
+          print('Findings:', len(findings))
+          for item in findings:
+              print(json.dumps({k: item.get(k) for k in ('RuleID', 'File', 'StartLine', 'Commit')}, ensure_ascii=True))
+          PYTHON
+              failed=1
+            else
+              echo "FAIL: $label scanner execution (exit $rc)"
+              failed=1
+            fi
+          done
+          test "$failed" = 0
+          echo 'PASS: secret scanning gate'
+
+  dependencies:
+    name: Python dependency audit (Debian 12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit resolved Python environments
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-dependency-audit.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          # Only the dependency manifests are needed. No Git metadata or credentials.
+          mkdir -p "$WORK/proxy-manager" "$WORK/tests"
+          chmod 0755 "$WORK" "$WORK/proxy-manager" "$WORK/tests"
+          git show HEAD:proxy-manager/requirements.txt > "$WORK/proxy-manager/requirements.txt"
+          git show HEAD:tests/requirements.txt > "$WORK/tests/requirements.txt"
+          git show HEAD:proxy-manager/requirements-bootstrap.txt > "$WORK/proxy-manager/requirements-bootstrap.txt"
+          chmod 0644 "$WORK/proxy-manager/requirements.txt" "$WORK/tests/requirements.txt" \
+            "$WORK/proxy-manager/requirements-bootstrap.txt"
+          docker run --rm --init -i \
+            --mount "type=bind,src=$WORK,dst=/source,readonly" \
+            debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e /bin/bash -s <<'CONTAINER'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates python3 python3-venv
+          . /etc/os-release
+          test "$ID" = debian && test "$VERSION_ID" = 12
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 11)'
+          python3 --version
+          useradd --create-home --shell /bin/bash audit-user
+          runuser -u audit-user -- /bin/bash -s <<'AUDIT_USER'
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" -ne 0
+          cd "$HOME"
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          # Upgrade bundled packaging tools in every venv before resolving dependencies.
+          bootstrap() {
+            local target=$1
+            "$target" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+              --index-url https://pypi.org/simple -r /source/proxy-manager/requirements-bootstrap.txt
+            "$target" -m pip check
+          }
+          python3 -m venv scanner
+          PY="$HOME/scanner/bin/python"
+          bootstrap "$PY"
+          mkdir wheels
+          "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple \
+            --dest wheels 'pip-audit==2.10.1'
+          printf '%s  %s\n' \
+            99ef3f600a317c1945f1e89e227ef26e1c2d618429b8bd3fa6f4f7c440c4611a \
+            wheels/pip_audit-2.10.1-py3-none-any.whl | sha256sum -c
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple \
+            wheels/pip_audit-2.10.1-py3-none-any.whl
+          "$PY" -m pip_audit --version
+
+          failed=0
+          for scope in production tests; do
+            if [ "$scope" = production ]; then
+              manifest=/source/proxy-manager/requirements.txt
+            else
+              manifest=/source/tests/requirements.txt
+            fi
+            python3 -m venv "$scope"
+            TARGET="$HOME/$scope/bin/python"
+            bootstrap "$TARGET"
+            "$TARGET" -m pip install --only-binary=:all: --index-url https://pypi.org/simple -r "$manifest"
+            "$TARGET" -m pip check
+            echo "========== RESOLVED PACKAGES: $scope =========="
+            "$TARGET" -m pip list --format=freeze
+            SITE=$("$TARGET" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+            test -d "$SITE"
+            echo "========== DEPENDENCY AUDIT: $scope =========="
+            rc=0
+            "$PY" -m pip_audit --strict --path "$SITE" --vulnerability-service pypi \
+              --progress-spinner off --format columns || rc=$?
+            if [ "$rc" = 0 ]; then
+              echo "PASS: dependency audit ($scope)"
+            else
+              echo "FAIL: dependency audit ($scope, exit $rc)"
+              failed=1
+            fi
+          done
+          test "$failed" = 0
+          echo 'PASS: Python dependency audit gate'
+          AUDIT_USER
+          CONTAINER
+
+  sast:
+    name: Python static security analysis (Bandit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan application and administrative Python code
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK=$(mktemp -d "$RUNNER_TEMP/proxy-sast.XXXXXXXX")
+          trap 'rm -rf -- "$WORK"' EXIT
+          export PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1
+          test "$(id -u)" -ne 0
+          python3 -m venv "$WORK/venv"
+          PY="$WORK/venv/bin/python"
+          "$PY" -m pip install --upgrade --no-deps --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple -r proxy-manager/requirements-bootstrap.txt
+          mkdir "$WORK/wheels"
+          "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple \
+            --dest "$WORK/wheels" 'bandit==1.9.4'
+          WHEEL="$WORK/wheels/bandit-1.9.4-py3-none-any.whl"
+          printf '%s  %s\n' \
+            f89ffa663767f5a0585ea075f01020207e966a9c0f2b9ef56a57c7963a3f6f8e \
+            "$WHEEL" | sha256sum -c
+          "$PY" -m pip install --only-binary=:all: --index-url https://pypi.org/simple "$WHEEL"
+          "$PY" -m pip check
+          "$PY" -m bandit --version
+          printf '[bandit]\n' > "$WORK/bandit.ini"
+          scan() {
+            local report=$1
+            shift
+            "$PY" -m bandit --ini "$WORK/bandit.ini" --ignore-nosec \
+              --severity-level all --confidence-level all -f json -o "$report" "$@"
+          }
+          # Isolated AST fixtures are never executed or committed.
+          printf 'import subprocess\nsubprocess.run("echo fixture", shell=True)  # nosec\n' > "$WORK/positive.py"
+          printf 'print("fixture")\n' > "$WORK/negative.py"
+          rc=0
+          scan "$WORK/positive.json" "$WORK/positive.py" || rc=$?
+          test "$rc" = 1
+          scan "$WORK/negative.json" "$WORK/negative.py"
+          "$PY" - "$WORK" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+          work = Path(sys.argv[1])
+          positive = json.loads((work / 'positive.json').read_text())
+          negative = json.loads((work / 'negative.json').read_text())
+          assert not positive['errors'] and not negative['errors']
+          assert any(item['test_id'] == 'B602' for item in positive['results'])
+          assert not negative['results']
+          print('PASS: Bandit positive and negative controls')
+          PYTHON
+          # Enumerate committed Python files, including privileged helpers and deployment scripts.
+          git ls-files -z -- 'proxy-manager/*.py' 'scripts/*.py' > "$WORK/files"
+          mapfile -d '' -t SOURCES < "$WORK/files"
+          test "${#SOURCES[@]}" -ge 45
+          # Bind reviews to the actual checked-out file contents and committed tree.
+          git diff --exit-code HEAD -- proxy-manager scripts .github/security
+          : > "$WORK/blobs"
+          for source in "${SOURCES[@]}"; do
+            test -f "$source"
+            test ! -L "$source"
+            blob=$(git hash-object -- "$source")
+            test "$blob" = "$(git rev-parse "HEAD:$source")"
+            printf '%s\0%s\0' "$source" "$blob" >> "$WORK/blobs"
+          done
+          rc=0
+          scan "$WORK/report.json" "${SOURCES[@]}" || rc=$?
+          "$PY" scripts/check-bandit.py "$WORK" .github/security/bandit-reviewed.json "$rc"

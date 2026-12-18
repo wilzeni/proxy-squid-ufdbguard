@@ -6,7 +6,6 @@ import getpass
 import json
 import os
 import re
-import secrets
 import warnings
 
 from pathlib import Path
@@ -61,8 +60,6 @@ def create_bundle(output, username, password):
         "password_hash": password_hash,
     }
 
-    session_key = secrets.token_hex(32)
-
     output = Path(output)
 
     # Never overwrite an existing authentication directory.
@@ -76,10 +73,6 @@ def create_bundle(output, username, password):
         ) + "\n",
     )
 
-    write_private_file(
-        output / "session.key",
-        session_key + "\n",
-    )
 
 
 def main():

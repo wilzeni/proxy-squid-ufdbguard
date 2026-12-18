@@ -7,7 +7,7 @@ Gravacao protegida do ufdbGuard.conf.
 - Validacao obrigatoria antes de gravar.
 - Substituicao atomica.
 - Preservacao das permissoes root:root 644.
-- Sem backup ou reload automatico.
+- Backup de rollback persistente; sem reload automatico.
 """
 
 import contextlib
@@ -19,6 +19,7 @@ import stat
 import tempfile
 
 from pathlib import Path
+from proxy_config_rollback import RollbackStore
 
 from proxy_ufdb_policy import check_ufdb_edit_policy
 
@@ -32,9 +33,10 @@ CONFIG_PATH = Path(
 )
 
 LOCK_PATH = Path(
-    "/run/proxy-ufdb-admin/save.lock"
+    "/var/lib/proxy-ufdb-admin/save.lock"
 )
 
+ROLLBACK = RollbackStore("/var/lib/proxy-ufdb-admin")
 MAX_CONFIG_SIZE = 256 * 1024
 
 SHA256_PATTERN = re.compile(
@@ -92,6 +94,7 @@ def read_snapshot():
     fd = os.open(
         CONFIG_PATH,
         os.O_RDONLY
+        | os.O_NONBLOCK
         | os.O_NOFOLLOW
         | os.O_CLOEXEC,
     )
@@ -101,6 +104,7 @@ def read_snapshot():
 
         if (
             not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
             or before.st_uid != 0
             or before.st_gid != 0
             or stat.S_IMODE(before.st_mode) != 0o644
@@ -116,19 +120,20 @@ def read_snapshot():
         )
 
         after = os.fstat(file.fileno())
+        current = os.stat(CONFIG_PATH, follow_symlinks=False)
 
-    if (
-        len(content) > MAX_CONFIG_SIZE
-        or len(content) != after.st_size
-    ):
-        raise ValueError(
-            "Leitura incompleta ou arquivo muito grande."
-        )
+        if (
+            len(content) > MAX_CONFIG_SIZE
+            or len(content) != after.st_size
+        ):
+            raise ValueError(
+                "Leitura incompleta ou arquivo muito grande."
+            )
 
-    if not same_version(before, after):
-        raise ValueError(
-            "O arquivo mudou durante a leitura."
-        )
+        if not same_version(before, after) or not same_version(after, current):
+            raise ValueError(
+                "O arquivo mudou durante a leitura."
+            )
 
     return content, after
 
@@ -139,44 +144,10 @@ def read_snapshot():
 
 @contextlib.contextmanager
 def exclusive_lock():
-    """
-    Impede duas gravacoes simultaneas realizadas
-    pelo auxiliar administrativo.
-    """
-
-    fd = os.open(
-        LOCK_PATH,
-        os.O_RDWR
-        | os.O_CREAT
-        | os.O_NOFOLLOW
-        | os.O_CLOEXEC,
-        0o600,
-    )
-
-    with os.fdopen(fd, "rb+") as lock:
-        info = os.fstat(lock.fileno())
-
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != 0
-        ):
-            raise ValueError(
-                "Arquivo de bloqueio inseguro."
-            )
-
-        fcntl.flock(
-            lock.fileno(),
-            fcntl.LOCK_EX,
-        )
-
-        try:
-            yield
-
-        finally:
-            fcntl.flock(
-                lock.fileno(),
-                fcntl.LOCK_UN,
-            )
+    """Acquire the common ufdbGuard administrative lock."""
+    from proxy_admin_lock import acquire_admin_lock
+    with acquire_admin_lock(LOCK_PATH):
+        yield
 
 
 # ============================================================
@@ -187,6 +158,7 @@ def save_ufdb_config(
     content,
     expected_sha256,
     validator,
+    *, rollback_sha256=None,
 ):
     """
     Valida e substitui o ufdbGuard.conf.
@@ -208,6 +180,9 @@ def save_ufdb_config(
             "saved": False,
             "error": "SHA-256 original invalido.",
         }
+
+    if rollback_sha256 is not None:
+        content = "rollback-placeholder"  # replaced under the lock below
 
     if not isinstance(content, str):
         return {
@@ -286,6 +261,15 @@ def save_ufdb_config(
                     "desde a ultima leitura."
                 ),
             }
+
+        if rollback_sha256 is not None:
+            try:
+                encoded = ROLLBACK.previous(current, rollback_sha256)
+                content = encoded.decode("utf-8")
+                if not encoded or b"\x00" in encoded:
+                    raise ValueError("Backup invalido.")
+            except (OSError, ValueError) as error:
+                return {"ok": False, "saved": False, "error": str(error)}
 
         # Verificar a politica dentro do bloqueio exclusivo.
         try:
@@ -412,6 +396,14 @@ def save_ufdb_config(
                     ),
                 }
 
+            d = os.open(CONFIG_PATH.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: os.fsync(d)
+            finally: os.close(d)
+            intent = ROLLBACK.prepare(current, encoded, restoring=rollback_sha256 is not None)
+            check_config_directory()
+            after_intent, info = read_snapshot()
+            if after_intent != current or not same_version(version, info):
+                return {"ok": False, "saved": False, "conflict": True, "error": "Configuracao mudou antes da substituicao."}
             os.replace(
                 temporary,
                 CONFIG_PATH,
@@ -448,9 +440,16 @@ def save_ufdb_config(
                     ),
                 }
 
+            try:
+                ROLLBACK.finish(intent, read_snapshot()[0])
+            except (OSError, ValueError):
+                return {"ok": False, "saved": True, "applied": False,
+                        "status_uncertain": True, "sha256": file_hash(encoded),
+                        "error": "Gravacao realizada; estado final de rollback nao confirmado."}
             return {
                 "ok": True,
                 "saved": True,
+                "restored": rollback_sha256 is not None,
                 "applied": False,
                 "sha256": file_hash(encoded),
                 "message": (

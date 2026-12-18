@@ -1,0 +1,702 @@
+---
+- name: Fresh Debian 12 proxy lab deployment (candidate)
+  hosts: proxy_lab
+  gather_facts: true
+  become: true
+  any_errors_fatal: true
+  serial: 1
+  vars:
+    proxy_release: a0079aa42ccb784a774705d7c5c886d06acd4bd1
+    proxy_source_archive: "{{ playbook_dir }}/../../proxy-deploy-source.tar"
+    proxy_state: /var/lib/proxy-deploy
+    proxy_source: /var/lib/proxy-deploy/source
+    proxy_panel: /opt/debian-squid-ufdbguard/proxy-manager
+    proxy_python: /opt/proxy-manager/venv/bin/python
+    ufdb_version: '1.35.8'
+    ufdb_sha256: '9a4227ed5b3336130e793232da00765a64fc22207ff8ad43a82ae1918e903e18'
+    ufdb_archive: /var/cache/proxy-deploy/ufdbGuard-1.35.8.tar.gz
+    ufdb_build: /var/lib/proxy-build/ufdbGuard-1.35.8
+    category_dir: /var/ufdbguard/blacklists/Example_Blocklist
+  vars_prompt:
+    - name: proxy_admin_password
+      prompt: 'New lab administrator password (16-256 characters; not stored in Git)'
+      private: true
+      confirm: true
+  pre_tasks:
+    - name: Read the controller short hostname
+      ansible.builtin.command:
+        argv: [hostname, '-s']
+      delegate_to: localhost
+      become: false
+      register: proxy_controller_hostname
+      changed_when: false
+      tags: [preflight]
+    - name: Require private protected hostnames and reject protected targets
+      ansible.builtin.assert:
+        that:
+          - proxy_protected_hostnames is defined
+          - proxy_protected_hostnames is sequence
+          - proxy_protected_hostnames is not string
+          - proxy_protected_hostnames is not mapping
+          - proxy_protected_hostnames | length > 0
+          - (proxy_protected_hostnames | select('string') | list | length) == (proxy_protected_hostnames | length)
+          - (proxy_protected_hostnames | reject('match', '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$') | list | length) == 0
+          - (proxy_controller_hostname.stdout | trim | length) > 0
+          - (ansible_hostname | lower) != (proxy_controller_hostname.stdout | trim | lower)
+          - (ansible_hostname | lower) not in (proxy_protected_hostnames | map('lower') | list)
+        quiet: true
+        fail_msg: 'Protected target or invalid protected-hostname list. Configure real short hostnames in the private inventory and use a different lab VM.'
+      tags: [preflight]
+    - name: Require one explicitly approved clean lab VM
+      ansible.builtin.assert:
+        that:
+          - groups['proxy_lab'] | length == 1
+          - ansible_play_hosts_all | length == 1
+          - proxy_confirm_fresh_lab | bool
+          - ansible_distribution == 'Debian'
+          - ansible_distribution_major_version == '12'
+          - ansible_service_mgr == 'systemd'
+          - ansible_hostname == proxy_expected_hostname
+          - proxy_hostname is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
+          - proxy_admin_username is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
+        fail_msg: 'Deploy only to the explicitly selected disposable Debian 12 VM.'
+      tags: [preflight]
+    - name: Validate one IPv4 smoke-test client and the management hostname
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import ipaddress, re, sys
+            net = ipaddress.IPv4Network(sys.argv[1], strict=True)
+            labels = sys.argv[2].split('.')
+            if net.prefixlen != 32 or net.is_unspecified or net.is_loopback or net.is_multicast:
+                raise SystemExit('Require one non-loopback IPv4 test workstation')
+            if len(labels) < 2 or len(sys.argv[2]) > 253 or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', x) for x in labels):
+                raise SystemExit('Invalid management FQDN')
+          - '{{ proxy_client_cidr }}'
+          - '{{ proxy_hostname }}'
+      changed_when: false
+      tags: [preflight]
+    - name: Verify local deployment inputs exist
+      ansible.builtin.stat:
+        path: '{{ item }}'
+        follow: false
+      delegate_to: localhost
+      become: false
+      loop:
+        - '{{ proxy_source_archive }}'
+        - '{{ proxy_tls_cert }}'
+        - '{{ proxy_tls_key }}'
+        - '{{ proxy_tls_ca }}'
+      register: local_inputs
+      tags: [preflight]
+    - name: Refuse missing, empty or symlinked inputs
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg | default(false)
+          - item.stat.size | default(0) > 0
+        fail_msg: 'Supply the reviewed source archive and TLS files outside the repository.'
+      loop: '{{ local_inputs.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      tags: [preflight]
+    - name: Check archive commit metadata and allowed paths on controller
+      ansible.builtin.command:
+        argv:
+          - '{{ ansible_playbook_python }}'
+          - -c
+          - |
+            import sys, tarfile
+            from pathlib import PurePosixPath
+            with tarfile.open(sys.argv[1], 'r:') as archive:
+                if archive.pax_headers.get('comment') != sys.argv[2]:
+                    raise SystemExit('Archive is not labeled with the reviewed commit')
+                for member in archive:
+                    path = PurePosixPath(member.name)
+                    if (path.is_absolute() or '..' in path.parts or not path.parts
+                            or path.parts[0] not in {'configs', 'proxy-manager', 'examples'}
+                            or not (member.isfile() or member.isdir())):
+                        raise SystemExit('Unexpected archive member')
+          - '{{ proxy_source_archive }}'
+          - '{{ proxy_release }}'
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      tags: [preflight]
+    - name: Inspect deployment completion marker
+      ansible.builtin.stat:
+        path: '{{ proxy_state }}/complete'
+        follow: false
+      register: completed
+      tags: [preflight]
+    - name: Read previous deployment marker if present
+      ansible.builtin.slurp:
+        src: '{{ proxy_state }}/complete'
+      register: previous
+      when: completed.stat.exists and completed.stat.isreg | default(false)
+      tags: [preflight]
+    - name: Require the same revision for verification-only re-execution
+      ansible.builtin.assert:
+        that:
+          - completed.stat.isreg | default(false)
+          - completed.stat.uid == 0
+          - completed.stat.mode == '0600'
+          - (previous.content | b64decode | trim) == proxy_release
+        fail_msg: 'Existing deployment is not this fresh-install candidate. No upgrade supported.'
+      when: completed.stat.exists
+      tags: [preflight]
+    - name: Check for existing or partially installed proxy files
+      ansible.builtin.stat:
+        path: '{{ item }}'
+        follow: false
+      loop:
+        - '{{ proxy_state }}'
+        - /etc/squid/squid.conf
+        - /etc/nginx/nginx.conf
+        - /usr/local/ufdbguard
+        - /usr/local/bin/ufdbGenTable
+        - /var/ufdbguard
+        - /etc/proxy-manager
+        - /opt/proxy-manager
+        - /opt/debian-squid-ufdbguard
+        - /var/lib/proxy-manager
+        - /var/lib/proxy-ufdb-admin
+        - /var/lib/proxy-squid-admin
+        - /var/lib/proxy-build
+        - /var/cache/proxy-deploy
+        - /etc/systemd/system/ufdbguard.service
+        - /etc/systemd/system/proxy-manager.service
+        - /usr/local/sbin/proxy-squid-admin.py
+        - /usr/local/sbin/proxy-ufdb-admin.py
+      register: existing_paths
+      when: not completed.stat.exists
+      tags: [preflight]
+    - name: Refuse existing installations or incomplete prior runs
+      ansible.builtin.assert:
+        that: not item.stat.exists
+        fail_msg: 'Existing path detected; restore the clean snapshot or use a separate migration procedure.'
+      loop: '{{ existing_paths.results | default([]) }}'
+      loop_control:
+        label: '{{ item.item }}'
+      when: not completed.stat.exists
+      tags: [preflight]
+    - name: Refuse pre-existing service or build identities on a fresh target
+      ansible.builtin.command:
+        argv: [getent, '{{ item[0] }}', '{{ item[1] }}']
+      loop: "{{ ['passwd', 'group'] | product(['ufdb', 'web-admin', 'proxy-build']) | list }}"
+      register: account_check
+      changed_when: false
+      failed_when: account_check.rc != 2
+      when: not completed.stat.exists
+      tags: [preflight]
+    - name: Verify password length only for fresh installation
+      ansible.builtin.assert:
+        that:
+          - proxy_admin_password | length >= 16
+          - proxy_admin_password | length <= 256
+      no_log: true
+      when: not completed.stat.exists
+      tags: [preflight]
+  tasks:
+    - name: Install the fresh proxy stack
+      when: not completed.stat.exists
+      block:
+        - name: Create root-owned staging and cache directories
+          ansible.builtin.file:
+            path: '{{ item }}'
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+          loop:
+            - '{{ proxy_state }}'
+            - /var/cache/proxy-deploy
+        - name: Create source directory
+          ansible.builtin.file:
+            path: '{{ proxy_source }}'
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+        - name: Extract the reviewed Git archive (no working-tree or secret files)
+          ansible.builtin.unarchive:
+            src: '{{ proxy_source_archive }}'
+            dest: '{{ proxy_source }}'
+            owner: root
+            group: root
+        - name: Install Debian dependencies without package daemon autostart
+          ansible.builtin.apt:
+            name:
+              - squid
+              - squidclient
+              - nginx
+              - python3
+              - python3-venv
+              - acl
+              - curl
+              - ca-certificates
+              - openssl
+              - build-essential
+              - zlib1g-dev
+              - libbz2-dev
+              - bzip2
+              - libssl-dev
+              - netcat-openbsd
+              - wget
+              - logrotate
+            state: present
+            update_cache: true
+            cache_valid_time: 3600
+            policy_rc_d: 101
+        - name: Stop and disable packaged services until configuration is verified
+          ansible.builtin.systemd_service:
+            name: '{{ item }}'
+            state: stopped
+            enabled: false
+          loop: [squid.service, nginx.service]
+        - name: Create dedicated groups
+          ansible.builtin.group:
+            name: '{{ item }}'
+            system: true
+            state: present
+          loop: [ufdb, web-admin, proxy-build]
+        - name: Create dedicated service and build accounts
+          ansible.builtin.user:
+            name: '{{ item }}'
+            group: '{{ item }}'
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            state: present
+          loop: [ufdb, web-admin, proxy-build]
+        - name: Fetch the pinned upstream source archive
+          ansible.builtin.get_url:
+            url: https://www.urlfilterdb.com/files/downloads/ufdbGuard-1.35.8.tar.gz
+            dest: '{{ ufdb_archive }}'
+            checksum: 'sha256:{{ ufdb_sha256 }}'
+            owner: root
+            group: root
+            mode: '0644'
+            validate_certs: true
+        - name: Create build directory for unprivileged compilation
+          ansible.builtin.file:
+            path: /var/lib/proxy-build
+            state: directory
+            owner: proxy-build
+            group: proxy-build
+            mode: '0750'
+        - name: Extract verified upstream archive into build directory
+          ansible.builtin.unarchive:
+            src: '{{ ufdb_archive }}'
+            dest: /var/lib/proxy-build
+            remote_src: true
+            owner: proxy-build
+            group: proxy-build
+        - name: Configure native ufdbGuard
+          ansible.builtin.command:
+            argv: ['./configure']
+            chdir: '{{ ufdb_build }}'
+          become_user: proxy-build
+        - name: Build ufdbGuard without root
+          ansible.builtin.command:
+            argv: [make, '-j2']
+            chdir: '{{ ufdb_build }}'
+          become_user: proxy-build
+        - name: Make build tree root-owned before native installation
+          ansible.builtin.file:
+            path: /var/lib/proxy-build
+            owner: root
+            group: root
+            recurse: true
+        - name: Install native ufdbGuard
+          ansible.builtin.command:
+            argv: [make, install]
+            chdir: '{{ ufdb_build }}'
+        - name: Check native service state after install
+          ansible.builtin.command:
+            argv: [systemctl, is-active, ufdbguard.service]
+          register: ufdb_initial_status
+          changed_when: false
+          failed_when: ufdb_initial_status.rc not in [0, 3, 4]
+        - name: Stop native service if the upstream installer started it
+          ansible.builtin.systemd_service:
+            name: ufdbguard.service
+            state: stopped
+            enabled: false
+          when: ufdb_initial_status.rc == 0
+        - name: Link the compiler without overwriting unrelated executables
+          ansible.builtin.file:
+            src: /usr/local/ufdbguard/bin/ufdbGenTable
+            dest: /usr/local/bin/ufdbGenTable
+            state: link
+            owner: root
+            group: root
+            force: false
+        - name: Create filter database directories
+          ansible.builtin.file:
+            path: '{{ item.path }}'
+            owner: ufdb
+            group: ufdb
+            mode: '{{ item.mode }}'
+            state: directory
+          loop:
+            - {path: /var/ufdbguard, mode: '0755'}
+            - {path: /var/ufdbguard/blacklists, mode: '0755'}
+            - {path: /var/ufdbguard/logs, mode: '0755'}
+            - {path: /var/ufdbguard/blacklists/cache.execlists, mode: '0770'}
+            - {path: '{{ category_dir }}', mode: '0755'}
+        - name: Seed fictional blacklist (fresh installation only)
+          ansible.builtin.copy:
+            src: '{{ proxy_source }}/examples/blacklists/Example_Blocklist/domains'
+            dest: '{{ category_dir }}/domains'
+            remote_src: true
+            owner: ufdb
+            group: ufdb
+            mode: '0644'
+        - name: Compile initial table as ufdb
+          ansible.builtin.command:
+            argv: [/usr/local/bin/ufdbGenTable, '-W', '-n', '-F', '2.2', '-t', Example_Blocklist, '-d', '{{ category_dir }}/domains']
+          become_user: ufdb
+        - name: Check initial compiled table
+          ansible.builtin.stat:
+            path: '{{ category_dir }}/domains.ufdb'
+            follow: false
+          register: table
+        - name: Require valid filesystem properties of the initial table
+          ansible.builtin.assert:
+            that:
+              - table.stat.isreg | default(false)
+              - table.stat.size | default(0) > 0
+              - table.stat.nlink == 1
+              - table.stat.pw_name == 'ufdb'
+              - table.stat.gr_name == 'ufdb'
+        - name: Set required binary permissions
+          ansible.builtin.file:
+            path: '{{ category_dir }}/domains.ufdb'
+            owner: ufdb
+            group: ufdb
+            mode: '0644'
+        - name: Apply the documented category ACL
+          ansible.builtin.command:
+            argv: [setfacl, '-m', 'u:root:rwx,m::rwx', '{{ category_dir }}']
+        - name: Install ufdbGuard configuration and unit
+          ansible.builtin.copy:
+            src: '{{ proxy_source }}/{{ item.src }}'
+            dest: '{{ item.dest }}'
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          loop:
+            - {src: configs/ufdbGuard.conf, dest: /usr/local/ufdbguard/etc/ufdbGuard.conf}
+            - {src: configs/tmpfiles.d/ufdbguard.conf, dest: /etc/tmpfiles.d/ufdbguard.conf}
+            - {src: configs/systemd/ufdbguard.service, dest: /etc/systemd/system/ufdbguard.service}
+        - name: Create native runtime directories
+          ansible.builtin.command:
+            argv: [systemd-tmpfiles, '--create', /etc/tmpfiles.d/ufdbguard.conf]
+        - name: Validate native filter configuration before startup
+          ansible.builtin.command:
+            argv: [/usr/local/ufdbguard/bin/ufdbguardd, '-c', /usr/local/ufdbguard/etc/ufdbGuard.conf, '-C', verify]
+          become_user: ufdb
+          register: ufdb_verify
+          changed_when: false
+        - name: Require evidence that native filter read its configuration
+          ansible.builtin.assert:
+            that: "'configuration file:' in ((ufdb_verify.stdout ~ ufdb_verify.stderr) | lower)"
+        - name: Enable and start ufdbGuard
+          ansible.builtin.systemd_service:
+            name: ufdbguard.service
+            daemon_reload: true
+            enabled: true
+            state: started
+        - name: Create Squid redirector log directory
+          ansible.builtin.file:
+            path: /var/log/squid/ufdbclient
+            owner: proxy
+            group: proxy
+            state: directory
+            mode: '0750'
+        - name: Render IP-only isolated smoke-test configuration from reviewed example
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -c
+              - |
+                from pathlib import Path
+                import sys
+                source = Path(sys.argv[1]).read_text()
+                expected = ['acl localnet src 192.168.100.0/24', 'http_access allow localnet authenticated']
+                if any(source.count(x) != 1 for x in expected):
+                    raise SystemExit('Unexpected Squid template')
+                lines = [line for line in source.splitlines() if not line.startswith(('auth_param negotiate ', 'acl authenticated ', 'include /etc/squid/conf.d/'))]
+                output = '\n'.join(lines).replace(expected[0], 'acl localnet src ' + sys.argv[2]).replace(expected[1], 'http_access allow localnet') + '\n'
+                Path(sys.argv[3]).write_text(output)
+              - '{{ proxy_source }}/configs/squid.conf'
+              - '{{ proxy_client_cidr }}'
+              - '{{ proxy_state }}/squid.lab.conf'
+        - name: Back up distribution Squid configuration
+          ansible.builtin.copy:
+            src: /etc/squid/squid.conf
+            dest: '{{ proxy_state }}/squid.conf.original'
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0600'
+            force: false
+        - name: Install and validate Squid configuration
+          ansible.builtin.copy:
+            src: '{{ proxy_state }}/squid.lab.conf'
+            dest: /etc/squid/squid.conf
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+            validate: '/usr/sbin/squid -k parse -f %s'
+        - name: Enable and start Squid
+          ansible.builtin.systemd_service:
+            name: squid.service
+            enabled: true
+            state: started
+        - name: Create application and credentials directories
+          ansible.builtin.file:
+            path: '{{ item.path }}'
+            owner: root
+            group: '{{ item.group }}'
+            mode: '{{ item.mode }}'
+            state: directory
+          loop:
+            - {path: '{{ proxy_panel }}', group: root, mode: '0755'}
+            - {path: /opt/proxy-manager, group: root, mode: '0755'}
+            - {path: /etc/proxy-manager, group: web-admin, mode: '0750'}
+            - {path: /var/lib/proxy-manager, group: web-admin, mode: '0750'}
+            - {path: /etc/nginx/ssl/proxy, group: root, mode: '0750'}
+        - name: Install backend and frontend from the reviewed archive
+          ansible.builtin.copy:
+            src: '{{ proxy_source }}/proxy-manager/{{ item }}'
+            dest: '{{ proxy_panel }}/'
+            remote_src: true
+            owner: root
+            group: root
+            mode: preserve
+          loop: [backend, frontend]
+        - name: Normalize installed application ownership and access
+          ansible.builtin.file:
+            path: '{{ proxy_panel }}'
+            owner: root
+            group: root
+            mode: 'u=rwX,go=rX'
+            recurse: true
+        - name: Install Python requirements manifests
+          ansible.builtin.copy:
+            src: '{{ proxy_source }}/proxy-manager/{{ item }}'
+            dest: '{{ proxy_panel }}/{{ item }}'
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          loop: [requirements.txt, requirements-bootstrap.txt]
+        - name: Create application virtual environment
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, '-m', venv, /opt/proxy-manager/venv]
+            creates: '{{ proxy_python }}'
+        - name: Install audited packaging bootstrap with verified hashes
+          ansible.builtin.command:
+            argv: ['{{ proxy_python }}', '-m', pip, install, '--upgrade', '--no-deps', '--require-hashes', '--only-binary=:all:', '--index-url', 'https://pypi.org/simple', '-r', '{{ proxy_panel }}/requirements-bootstrap.txt']
+          environment:
+            PIP_CONFIG_FILE: /dev/null
+            PIP_DISABLE_PIP_VERSION_CHECK: '1'
+            PIP_NO_INPUT: '1'
+        - name: Install application dependencies (runtime ranges as in repository)
+          ansible.builtin.command:
+            argv: ['{{ proxy_python }}', '-m', pip, install, '--only-binary=:all:', '--index-url', 'https://pypi.org/simple', '-r', '{{ proxy_panel }}/requirements.txt']
+          environment:
+            PIP_CONFIG_FILE: /dev/null
+            PIP_DISABLE_PIP_VERSION_CHECK: '1'
+            PIP_NO_INPUT: '1'
+        - name: Check application dependency consistency
+          ansible.builtin.command:
+            argv: ['{{ proxy_python }}', '-m', pip, check]
+          changed_when: false
+        - name: Enumerate administrative Python modules
+          ansible.builtin.find:
+            paths: '{{ proxy_source }}/proxy-manager/admin'
+            patterns: '*.py'
+            file_type: file
+            recurse: false
+          register: admin_modules
+        - name: Require administrative modules in archive
+          ansible.builtin.assert:
+            that: admin_modules.matched > 0
+        - name: Install administrative helpers as root-owned non-writable modules
+          ansible.builtin.copy:
+            src: '{{ item.path }}'
+            dest: '/usr/local/sbin/{{ item.path | basename }}'
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          loop: '{{ admin_modules.files }}'
+          loop_control:
+            label: '{{ item.path | basename }}'
+        - name: Generate unique credentials with existing provisioner function
+          ansible.builtin.command:
+            argv:
+              - '{{ proxy_python }}'
+              - -I
+              - -c
+              - |
+                import json, runpy, sys
+                from pathlib import Path
+                mod = runpy.run_path(sys.argv[1])
+                mod['create_bundle'](Path(sys.argv[2]), sys.argv[3], json.load(sys.stdin)['password'])
+              - '{{ proxy_source }}/proxy-manager/scripts/provision-auth.py'
+              - '{{ proxy_state }}/auth-bundle'
+              - '{{ proxy_admin_username }}'
+            stdin: '{{ {"password": proxy_admin_password} | to_json }}'
+          no_log: true
+        - name: Install private administrator credentials
+          ansible.builtin.copy:
+            src: '{{ proxy_state }}/auth-bundle/admin.json'
+            dest: /etc/proxy-manager/admin.json
+            remote_src: true
+            owner: root
+            group: web-admin
+            mode: '0640'
+            force: false
+          no_log: true
+        - name: Render existing deployment templates using actual uid and gid
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, '-I', '-B', '{{ proxy_source }}/proxy-manager/scripts/render-deployment.py', '--hostname', '{{ proxy_hostname }}', '--output', '{{ proxy_state }}/rendered']
+        - name: Install generated environment and tmpfiles definition
+          ansible.builtin.copy:
+            src: '{{ item.src }}'
+            dest: '{{ item.dest }}'
+            remote_src: true
+            owner: root
+            group: '{{ item.group }}'
+            mode: '{{ item.mode }}'
+          loop:
+            - {src: '{{ proxy_state }}/rendered/proxy-manager.env', dest: /etc/proxy-manager/proxy-manager.env, group: web-admin, mode: '0640'}
+            - {src: '{{ proxy_source }}/proxy-manager/tmpfiles.d/proxy-manager.conf', dest: /etc/tmpfiles.d/proxy-manager.conf, group: root, mode: '0644'}
+        - name: Install rendered systemd units and drop-ins
+          ansible.builtin.copy:
+            src: '{{ proxy_state }}/rendered/systemd/'
+            dest: /etc/systemd/system/
+            remote_src: true
+            owner: root
+            group: root
+            mode: preserve
+        - name: Initialize runtime and persistent state before socket activation
+          ansible.builtin.command:
+            argv: [systemd-tmpfiles, '--create', /etc/tmpfiles.d/proxy-manager.conf]
+        - name: Set access-log ACL and inheritance
+          ansible.builtin.command:
+            argv: '{{ item }}'
+          loop:
+            - [setfacl, '-m', 'u:web-admin:r--', /var/log/squid/access.log]
+            - [setfacl, '-m', 'd:u:web-admin:r--', /var/log/squid]
+        - name: Verify service definitions
+          ansible.builtin.command:
+            argv: [systemd-analyze, verify, proxy-manager.service, proxy-squid-admin.service, proxy-ufdb-admin.service, proxy-squid-admin.socket, proxy-ufdb-admin.socket, proxy-ufdb-bootstrap.service]
+          changed_when: false
+        - name: Enable administrative sockets
+          ansible.builtin.systemd_service:
+            name: '{{ item }}'
+            daemon_reload: true
+            enabled: true
+            state: started
+          loop: [proxy-squid-admin.socket, proxy-ufdb-admin.socket]
+        - name: Establish ufdbGuard startup load evidence
+          ansible.builtin.systemd_service:
+            name: proxy-ufdb-bootstrap.service
+            enabled: true
+            state: started
+        - name: Enable management backend
+          ansible.builtin.systemd_service:
+            name: proxy-manager.service
+            enabled: true
+            state: started
+        - name: Install externally supplied lab certificate and trusted CA
+          ansible.builtin.copy:
+            src: '{{ item.src }}'
+            dest: '{{ item.dest }}'
+            owner: root
+            group: root
+            mode: '0644'
+          loop:
+            - {src: '{{ proxy_tls_cert }}', dest: /etc/nginx/ssl/proxy/proxy.crt}
+            - {src: '{{ proxy_tls_ca }}', dest: '{{ proxy_state }}/ca.crt'}
+        - name: Install externally supplied TLS private key
+          ansible.builtin.copy:
+            src: '{{ proxy_tls_key }}'
+            dest: /etc/nginx/ssl/proxy/proxy.key
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+        - name: Install generated Nginx site
+          ansible.builtin.copy:
+            src: '{{ proxy_state }}/rendered/nginx/proxy-manager'
+            dest: /etc/nginx/sites-available/proxy-manager
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+        - name: Disable packaged default Nginx site on clean lab only
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+        - name: Enable management site
+          ansible.builtin.file:
+            src: /etc/nginx/sites-available/proxy-manager
+            dest: /etc/nginx/sites-enabled/proxy-manager
+            state: link
+        - name: Validate Nginx and TLS key pair
+          ansible.builtin.command:
+            argv: [/usr/sbin/nginx, '-t']
+          changed_when: false
+        - name: Enable HTTPS management frontend
+          ansible.builtin.systemd_service:
+            name: nginx.service
+            enabled: true
+            state: started
+    - name: Verify required services and sockets
+      ansible.builtin.command:
+        argv: [systemctl, is-active, '{{ item }}']
+      changed_when: false
+      loop:
+        - ufdbguard.service
+        - squid.service
+        - proxy-manager.service
+        - nginx.service
+        - proxy-squid-admin.socket
+        - proxy-ufdb-admin.socket
+    - name: Verify listeners
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: '{{ item }}'
+        timeout: 30
+      loop: [3977, 3128, 8088, 443]
+    - name: Verify HTTPS login using supplied CA and hostname (no insecure TLS)
+      ansible.builtin.command:
+        argv: [curl, '--fail', '--silent', '--show-error', '--max-time', '15', '--cacert', '{{ proxy_state }}/ca.crt', '--resolve', '{{ proxy_hostname }}:443:127.0.0.1', '--output', /dev/null, 'https://{{ proxy_hostname }}/login']
+      changed_when: false
+    - name: Remove temporary credential bundle after verified installation
+      ansible.builtin.file:
+        path: '{{ proxy_state }}/auth-bundle'
+        state: absent
+      when: not completed.stat.exists
+      no_log: true
+    - name: Record completed fresh installation
+      ansible.builtin.copy:
+        content: "{{ proxy_release }}\n"
+        dest: '{{ proxy_state }}/complete'
+        owner: root
+        group: root
+        mode: '0600'
+      when: not completed.stat.exists
+    - name: Report deployment boundary
+      ansible.builtin.debug:
+        msg: 'Native services and HTTPS login endpoint verified. Browser login, filtering, authorization, actual admin operations, reboot and dependency audit remain mandatory release checks. A repeated run verifies this revision; it is not a drift-remediation or upgrade role.'

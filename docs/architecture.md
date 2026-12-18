@@ -53,4 +53,4 @@ flowchart LR
 
 ## Authentication boundaries
 
-Proxy client authentication and web administrator authentication are independent. Kerberos identifies proxy clients in the reference configuration. The management panel uses a local administrator account with an Argon2id password hash and signed sessions.
+Proxy client authentication and web administrator authentication are independent. Kerberos identifies proxy clients in the reference configuration. The management panel uses a local administrator account with an Argon2id password hash and revocable server-side sessions backed by SQLite.

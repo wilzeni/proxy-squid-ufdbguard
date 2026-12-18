@@ -12,9 +12,11 @@ A self-hosted web proxy and domain filtering solution for Debian, with an integr
 - Source/compiled-table consistency checks and startup reload evidence.
 - Fail-closed filtering defaults with a documented recovery procedure.
 - Configuration validation and separate save/apply operations for service configuration.
-- Local administrator authentication using Argon2id and signed sessions.
+- Local administrator authentication using Argon2id and revocable server-side sessions.
+- Configuration rollback, HTTP hardening and structured administrative audit (v1.1.0 candidate).
 - Privilege-separated administrative helpers communicating through Unix sockets.
 - HTTPS management interface behind Nginx.
+- Ansible fresh Debian 12 lab deployment candidate (see the validation scope below).
 
 ## Architecture
 
@@ -51,6 +53,7 @@ These are reference versions, not minimum supported versions. Individual fixes a
 ## Repository structure
 
 ```text
+ansible/                       Fresh Debian 12 lab deployment candidate
 configs/                       Generic configuration examples
 docs/                          Installation and architecture notes
 examples/blacklists/            Single fictional category
@@ -71,7 +74,8 @@ README.md
 
 ## Documentation
 
-- [Installation](docs/installation.md)
+- [Ansible deployment (Debian 12 lab candidate)](ansible/README.md)
+- [Manual installation](docs/installation.md)
 - [Proxy Manager installation](docs/proxy-manager.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Active Directory authentication](docs/authentication.md)
@@ -82,21 +86,21 @@ README.md
 
 ## Customization
 
-Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials, session signing key and filtering policies.
+Each installation must supply its own DNS hostname, client network, Active Directory domain and Kerberos realm, TLS certificate and key, administrator credentials and filtering policies.
 
 The repository includes one fictional category, `Example_Blocklist`, with `example.com` as its only entry. Compiled tables must be generated locally. Production credentials, filtering data, logs and backups are not distribution artifacts.
 
 ## Deployment status and roadmap
 
-Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use.
+Version 1.0.0 is the initial generic distribution. The reference lab passed installation (with the state-directory correction), HTTPS functional checks and reboot. The manual deployment guide is not an unattended installer. Review and test locally before production use. For the v1.1.0 candidate, the pinned Ansible fresh installation, native filtering, controlled recovery, external HTTPS, authenticated API operations and browser checks passed in the isolated Debian 12 E2E lab. Repeat-run verification, reboot/persistence and dependency audit remain release gates; automatic recovery after restarting ufdbGuard remains a known limitation.
 
 Configured categories, including `Example_Blocklist`, cannot be deleted through the panel. Removing an ACL selector alone does not remove the category declaration. Category declaration changes require an administrator-managed configuration change outside the panel; at least one category must remain for the current administrative validator. Do not delete configured files directly.
 
-- Complete category lifecycle management in the panel.
-- Single-level configuration rollback.
-- Automated deployment with Ansible.
+- Automated regression tests and security checks.
+- Versioned delivery artifacts.
+- Complete the remaining lab acceptance gates and release review.
 
-Ansible deployment is not yet implemented.
+The [Ansible deployment guide](ansible/README.md) documents the implemented single-VM, fresh-install lab candidate and its pinned application source, private inventory and TLS prerequisites. It is not an upgrade, production installer or full drift-remediation role. The manual installation remains available.
 
 ## License
 

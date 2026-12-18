@@ -195,6 +195,7 @@ def read_domains(name):
     fd = os.open(
         path,
         os.O_RDONLY
+        | os.O_NONBLOCK
         | os.O_NOFOLLOW
         | os.O_CLOEXEC,
     )
@@ -204,6 +205,7 @@ def read_domains(name):
 
         if (
             not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
             or before.st_uid not in (0, UID)
             or stat.S_IMODE(before.st_mode) != 0o644
             or before.st_size > LIMIT
@@ -225,6 +227,61 @@ def read_domains(name):
         )
 
     return data, after
+
+
+def _prepare_compile_paths(directory, encoded):
+    """Keep compiler input immutable to ufdb; allow writes only to output."""
+    root = Path(directory)
+    os.chown(root, 0, GID)
+    os.chmod(root, 0o750)
+
+    source = root / "domains"
+    output = root / "output"
+    output.mkdir(mode=0o700)
+    os.chown(output, 0, GID)
+    os.chmod(output, 0o730)
+
+    fd = os.open(
+        source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+    )
+    with os.fdopen(fd, "wb") as handle:
+        os.fchown(handle.fileno(), 0, GID)
+        os.fchmod(handle.fileno(), 0o640)
+        handle.write(encoded)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+    return source, output / "domains.ufdb"
+
+
+def _read_compiled(path):
+    """Read the compiler output through one checked, nonblocking descriptor."""
+    limit = LIMIT * 8
+    fd = os.open(
+        path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+    )
+    with os.fdopen(fd, "rb") as handle:
+        before = os.fstat(handle.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or (before.st_uid, before.st_gid) != (UID, GID)
+            or stat.S_IMODE(before.st_mode) != 0o644
+            or not 0 < before.st_size <= limit
+        ):
+            raise ValueError("Tabela compilada invalida.")
+        generated = handle.read(limit + 1)
+        after = os.fstat(handle.fileno())
+        current = os.stat(path, follow_symlinks=False)
+        if (
+            not 0 < len(generated) <= limit
+            or len(generated) != after.st_size
+            or not same_version(before, after)
+            or not same_version(after, current)
+        ):
+            raise ValueError("Tabela compilada alterada durante a leitura.")
+    return generated
 
 
 def preflight(name, content, expected_sha256):
@@ -312,28 +369,7 @@ def preflight(name, content, expected_sha256):
             prefix="proxy-ufdb-preflight-"
         ) as temp:
 
-            os.chown(temp, 0, GID)
-            os.chmod(temp, 0o770)
-
-            source = Path(temp) / "domains"
-            compiled = Path(temp) / "domains.ufdb"
-
-            fd = os.open(
-                source,
-                os.O_WRONLY
-                | os.O_CREAT
-                | os.O_EXCL
-                | os.O_NOFOLLOW,
-                0o600,
-            )
-
-            with os.fdopen(fd, "wb") as handle:
-                os.fchmod(handle.fileno(), 0o644)
-                os.fchown(handle.fileno(), UID, GID)
-
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
+            source, compiled = _prepare_compile_paths(temp, encoded)
 
             try:
                 result = subprocess.run(
@@ -378,37 +414,9 @@ def preflight(name, content, expected_sha256):
                 }
 
             try:
-                info = compiled.lstat()
-
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or info.st_uid != UID
-                    or info.st_size == 0
-                ):
-                    return {
-                        "ok": False,
-                        "error": "Tabela compilada invalida.",
-                    }
-
-                fd = os.open(
-                    compiled,
-                    os.O_RDONLY
-                    | os.O_NOFOLLOW
-                    | os.O_CLOEXEC,
-                )
-
-                with os.fdopen(fd, "rb") as handle:
-                    generated = handle.read(
-                        LIMIT * 8 + 1
-                    )
-
-                if len(generated) > LIMIT * 8:
-                    return {
-                        "ok": False,
-                        "error": (
-                            "Tabela compilada grande demais."
-                        ),
-                    }
+                generated = _read_compiled(compiled)
+            except ValueError as error:
+                return {"ok": False, "error": str(error)}
 
             except OSError:
                 return {
