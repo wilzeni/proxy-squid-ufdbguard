@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Use a lab snapshot and keep diagnostic outputs private. Do not clear active logs, remove transaction journals, relax sandboxing or restart services blindly.
+Start with read-only diagnostics and keep diagnostic outputs private. For production incidents, preserve logs and backups, assess service impact, and coordinate any disruptive recovery through the organization's maintenance process. Reproduce faults and perform destructive tests on a separate, disposable validation instance with a snapshot. Do not clear active logs, remove transaction journals, relax sandboxing or restart services blindly.
 
 | Symptom | First checks |
 |---|---|
@@ -33,7 +33,7 @@ When reporting a failure, report which checks failed, the reference component ve
 
 ## Recover browsing after a filter outage
 
-In the reference lab, stopping ufdbGuard blocked HTTP and HTTPS. Restarting ufdbGuard and completing bootstrap did not immediately restore browsing, even though the daemon was listening. Restarting Squid restored HTTP and HTTPS access. Automatic helper reconnection is not guaranteed.
+During controlled outage testing, stopping ufdbGuard blocked HTTP and HTTPS. Restarting ufdbGuard and completing bootstrap did not immediately restore browsing, even though the daemon was listening. Restarting Squid restored HTTP and HTTPS access. Automatic helper reconnection is not guaranteed.
 
 First confirm ufdbGuard is active, listening on TCP 3977 on loopback, and has successfully loaded the intended configuration:
 
@@ -54,4 +54,4 @@ A disabled or rejected delete operation for `Example_Blocklist` or another decla
 
 If a save/apply/update times out, inspect the helper response, journal, daemon logs and current hashes before retrying. A client timeout does not cancel an operation already started, and queued work or lock waits can exceed nominal timeouts.
 
-Local category names may be longer than 15 bytes (the panel accepts up to 64 ASCII characters under its naming rules). The compiler truncates the internal table tag to 15 bytes. Independent filtering of two categories with an identical 15-byte prefix was confirmed in the reference lab; other formats and versions were not tested.
+Local category names may be longer than 15 bytes (the panel accepts up to 64 ASCII characters under its naming rules). The compiler truncates the internal table tag to 15 bytes. Independent filtering of two categories with an identical 15-byte prefix was confirmed in the reference validation environment; other formats and versions were not tested.

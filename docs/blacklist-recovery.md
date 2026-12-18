@@ -1,6 +1,6 @@
 # Administrative blacklist recovery
 
-This is an administrator-only incident procedure for the transaction journal of the reviewed release. It is not an API, a web-panel action, an automatic retry mechanism or a restore-from-backup feature. Validate it in a dedicated lab before deployment. Do not execute privileged code directly from a user-writable repository.
+This is an administrator-only incident procedure for the transaction journal of the reviewed release. It is not an API, a web-panel action, an automatic retry mechanism or a restore-from-backup feature. Rehearse it on a dedicated acceptance instance before relying on it in production. For production incidents, coordinate the recovery with the responsible administrator and preserve the required backup and incident evidence. Do not execute privileged code directly from a user-writable repository.
 
 The installed entrypoint is `/usr/local/sbin/proxy-ufdb-recover.py`, installed root-owned by the administrative Python file installation step. Use `/usr/bin/python3 -I -B` to isolate Python from user-controlled module paths and avoid writing bytecode. Keep the installed directory and all imported modules root-owned and not writable by unprivileged users. Do not grant this command to `web-admin` through sudoers.
 
@@ -48,7 +48,7 @@ The recovery function acquires the common lock itself. If the original category 
 
 ## After a successful result
 
-Run status again, verify the expected source/table hashes and permissions, check the actual daemon evidence, verify Squid and ufdbGuard health and test expected allow/block behavior from a lab client. Retain deletion archives and incident evidence according to the site's protected backup policy. Do not assume a successful CLI exit proves filtering behavior. Resume administrative changes only after verification.
+Run status again, verify the expected source/table hashes and permissions, check the actual daemon evidence, verify Squid and ufdbGuard health and test expected allow/block behavior from an authorized verification client. Retain deletion archives and incident evidence according to the site's protected backup policy. Do not assume a successful CLI exit proves filtering behavior. Resume administrative changes only after verification.
 
 ## Scope and failure limits
 
