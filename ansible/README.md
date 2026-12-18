@@ -38,10 +38,10 @@ The controller's transitive dependencies and the application's runtime dependenc
 
 ## 2. Obtain the source and create the deployment archive
 
-From an administrator-owned working directory on the controller, clone the development branch containing the current deployment automation:
+From an administrator-owned working directory on the controller, clone the repository's default branch containing the current deployment automation:
 
 ```sh
-git clone --branch develop/v1.1.0 https://github.com/wilzeni/proxy-squid-ufdbguard.git
+git clone https://github.com/wilzeni/proxy-squid-ufdbguard.git
 cd proxy-squid-ufdbguard
 ```
 
@@ -140,4 +140,6 @@ Before approving the automation for a production rollout, audit resolved depende
 
 The pinned application source and playbook were exercised in an isolated Debian 12 end-to-end acceptance environment. Fresh deployment, external HTTPS, authenticated API blacklist lifecycle, fail-closed filtering, controlled proxy recovery and browser functional checks were exercised successfully. Automatic recovery after restarting ufdbGuard was not consistently successful.
 
-Repeat-run verification, reboot/persistence and dependency audit remain release gates for the v1.1.0 automation until separately recorded as passed. AD/Kerberos installation, in-place upgrades, multiple targets, production policy migration, certificate issuance and full drift remediation are outside this playbook's validated scope. The manual installation and authentication guides remain available for those separately reviewed procedures.
+The reference deployment passed verification-only re-execution with `changed=0`, a controlled reboot, checksums for ten persistent files, HTTPS verification and expected filtering behavior. The deployed Python package audit found no known vulnerabilities. Native Debian package findings remain open and the updated fact-access preflight must be revalidated. See [release validation](../docs/release-validation.md) before considering a production rollout.
+
+AD/Kerberos installation, in-place upgrades, multiple targets, production policy migration, certificate issuance and full drift remediation are outside this playbook's validated scope. The manual installation and authentication guides remain available for those separately reviewed procedures.

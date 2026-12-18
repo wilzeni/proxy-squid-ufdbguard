@@ -42,8 +42,8 @@
           - (proxy_protected_hostnames | select('string') | list | length) == (proxy_protected_hostnames | length)
           - (proxy_protected_hostnames | reject('match', '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$') | list | length) == 0
           - (proxy_controller_hostname.stdout | trim | length) > 0
-          - (ansible_hostname | lower) != (proxy_controller_hostname.stdout | trim | lower)
-          - (ansible_hostname | lower) not in (proxy_protected_hostnames | map('lower') | list)
+          - (ansible_facts['hostname'] | lower) != (proxy_controller_hostname.stdout | trim | lower)
+          - (ansible_facts['hostname'] | lower) not in (proxy_protected_hostnames | map('lower') | list)
         quiet: true
         fail_msg: 'Protected target or invalid protected-hostname list. Configure real short hostnames in the private inventory and use a different lab VM.'
       tags: [preflight]
@@ -53,10 +53,10 @@
           - groups['proxy_lab'] | length == 1
           - ansible_play_hosts_all | length == 1
           - proxy_confirm_fresh_lab | bool
-          - ansible_distribution == 'Debian'
-          - ansible_distribution_major_version == '12'
-          - ansible_service_mgr == 'systemd'
-          - ansible_hostname == proxy_expected_hostname
+          - ansible_facts['distribution'] == 'Debian'
+          - ansible_facts['distribution_major_version'] == '12'
+          - ansible_facts['service_mgr'] == 'systemd'
+          - ansible_facts['hostname'] == proxy_expected_hostname
           - proxy_hostname is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
           - proxy_admin_username is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
         fail_msg: 'Deploy only to the explicitly selected disposable Debian 12 VM.'
